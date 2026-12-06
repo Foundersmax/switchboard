@@ -6,12 +6,12 @@ import { fileURLToPath } from 'node:url';
 import { openDb, type DB } from './db.ts';
 import { loadCatalog, tierAllows } from './catalog.ts';
 import { buildRegistry, type Registry } from './providers/index.ts';
-import { createSession, endSession, login, setPlan, signup, userFromToken, type User, setInstructions, systemFor } from './auth.ts';
+import { createSession, endSession, login, setPlan, signup, userFromToken, type User, setInstructions, systemFor, changePassword, confirmDelete, deleteUser } from './auth.ts';
 import { available, run, type Ctx, type GatewayEvent } from './gateway.ts';
 import { route, type Priority } from './router.ts';
 import { PLANS } from './billing.ts';
 import { cleanFiles } from './documents.ts';
-import { createCheckout, planChange, verifyWebhook } from './stripe.ts';
+import { createCheckout, planChange, verifyWebhook, deleteCustomer } from './stripe.ts';
 import { UserError, type Image, type Model, type Msg, type Tier } from './types.ts';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
@@ -151,6 +151,36 @@ export function createApp(opts: AppOptions = {}) {
       json(res, 200, { ok: true }, { 'set-cookie': `sb=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secure}` });
     },
     'GET /api/me': (req, res) => json(res, 200, me(authed(req))),
+    'POST /api/me/password': async (req, res) => {
+      const u = authed(req); authLimit(`pw:${u.id}`); const b = await parse(req);
+      changePassword(db, u.id, String(b.current ?? ''), String(b.next ?? ''), cookie(req, 'sb'));
+      json(res, 200, { ok: true });
+    },
+    // Everything we hold about the user, as one JSON file.
+    'GET /api/me/export': (req, res) => {
+      const u = authed(req);
+      const account = db.prepare('SELECT email, plan, credits, period_start, instructions, created FROM users WHERE id = ?').get(u.id) as any;
+      const conversations = (db.prepare('SELECT id, title, created, updated FROM conversations WHERE user_id = ? ORDER BY id').all(u.id) as any[]).map((c) => ({
+        ...c,
+        shared: !!db.prepare('SELECT 1 FROM shares WHERE conversation_id = ?').get(c.id),
+        messages: (db.prepare('SELECT role, content, images, files, model, route, input_tokens, output_tokens, credits, created FROM messages WHERE conversation_id = ? ORDER BY id').all(c.id) as any[])
+          .map((m) => ({ ...m, images: m.images ? JSON.parse(m.images) : [], files: m.files ? JSON.parse(m.files) : [] })),
+      }));
+      const usage = db.prepare('SELECT model, provider, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, credits, created FROM usage WHERE user_id = ? ORDER BY id').all(u.id);
+      json(res, 200, { exported: new Date().toISOString(), account, conversations, usage },
+        { 'content-disposition': `attachment; filename="switchboard-export-${new Date().toISOString().slice(0, 10)}.json"`, 'cache-control': 'no-store' });
+    },
+    'DELETE /api/me': async (req, res) => {
+      const u = authed(req); authLimit(`pw:${u.id}`); const b = await parse(req);
+      const customer = confirmDelete(db, u.id, String(b.password ?? ''));
+      // Cancel billing first, so a failure leaves the account intact and still paid for.
+      if (customer && env.STRIPE_SECRET_KEY) {
+        try { await deleteCustomer(env.STRIPE_SECRET_KEY, customer); }
+        catch (e) { console.error(e); throw new HttpError(502, "We couldn't cancel your subscription, so your account was not deleted. Try again in a minute."); }
+      }
+      deleteUser(db, u.id);
+      json(res, 200, { ok: true }, { 'set-cookie': `sb=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secure}` });
+    },
     'PUT /api/me/instructions': async (req, res) => {
       const u = authed(req); const b = await parse(req);
       json(res, 200, { instructions: setInstructions(db, u.id, String(b.instructions ?? '')) });

@@ -75,3 +75,25 @@ export function setInstructions(db: DB, userId: number, text: string): string {
 /** The base system prompt plus the user's own instructions, if any. */
 export const systemFor = (base: string, u: User) =>
   u.instructions ? `${base}\n\nThe user has asked you to follow these instructions:\n<user_instructions>\n${u.instructions}\n</user_instructions>` : base;
+
+function checkPassword(db: DB, userId: number, password: string) {
+  const row = db.prepare('SELECT pass FROM users WHERE id = ?').get(userId) as any;
+  if (!row || !verify(password, row.pass)) throw new UserError('Current password is wrong.');
+}
+
+/** Changes the password and signs out every other session. */
+export function changePassword(db: DB, userId: number, current: string, next: string, keepToken?: string) {
+  checkPassword(db, userId, current);
+  if (next.length < 8) throw new UserError('Password must be at least 8 characters.');
+  db.prepare('UPDATE users SET pass = ? WHERE id = ?').run(hash(next), userId);
+  db.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(userId, keepToken ?? '');
+}
+
+/** Checks the password and returns the Stripe customer to cancel, if any; deleteUser does the rest. */
+export function confirmDelete(db: DB, userId: number, password: string): string | null {
+  checkPassword(db, userId, password);
+  return (db.prepare('SELECT stripe_customer FROM users WHERE id = ?').get(userId) as any).stripe_customer ?? null;
+}
+
+/** Removes the account and, by cascade, its sessions, chats, share links and usage. */
+export const deleteUser = (db: DB, userId: number) => db.prepare('DELETE FROM users WHERE id = ?').run(userId);

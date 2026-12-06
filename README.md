@@ -23,6 +23,7 @@ It runs with no keys: providers without a key give clearly labelled demo replies
 - **Custom instructions.** Tell Switchboard once who you are and how you like answers; every model gets it, in chat and Compare.
 - **Chat search.** Search every chat by title or by anything said in it; matches are highlighted with a snippet.
 - **Share links.** A read-only link to a chat, frozen at the moment you share it; update it or turn it off any time. Attachments show by name only.
+- **Account controls.** Change password (signs out other devices), export everything as JSON, or delete the account, which cancels any paid plan in Stripe first.
 - **One currency.** 1 credit = $0.001 of real model cost on every provider. The output cap shrinks to fit the balance, so users never overspend.
 - **Plans.** Free, Pro ($20, 15k credits) and Max ($60, 50k credits) unlock model tiers. Stripe Checkout and a signed webhook handle upgrades and cancellations.
 

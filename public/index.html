@@ -40,7 +40,7 @@
           <div class="meter-top"><span id="plan-name">Free</span><span id="credit-text">0 credits</span></div>
           <div class="bar"><i id="credit-bar"></i></div>
         </button>
-        <div class="account-row"><span id="email" class="muted"></span><button class="link" id="open-settings">Instructions</button><button class="link" id="logout">Sign out</button></div>
+        <div class="account-row"><span id="email" class="muted"></span><button class="link" id="open-settings">Settings</button><button class="link" id="logout">Sign out</button></div>
       </div>
     </aside>
 
@@ -99,12 +99,27 @@
 
   <!-- Usage & plans -->
   <dialog id="settings" class="modal">
-    <div class="modal-head"><h3>Custom instructions</h3><button class="x" data-close>✕</button></div>
+    <div class="modal-head"><h3>Settings</h3><button class="x" data-close>✕</button></div>
     <form id="settings-form" class="settings">
+      <h4>Custom instructions</h4>
       <p class="muted">Every model reads these before each chat. Say who you are and how you like answers.</p>
-      <textarea id="instructions" maxlength="4000" rows="9" placeholder="I'm a backend engineer. Prefer TypeScript examples. Keep answers short and skip the preamble."></textarea>
+      <textarea id="instructions" maxlength="4000" rows="7" placeholder="I'm a backend engineer. Prefer TypeScript examples. Keep answers short and skip the preamble."></textarea>
       <div class="settings-foot"><span id="instructions-count" class="muted">0 / 4000</span><button class="primary" type="submit">Save</button></div>
     </form>
+    <form id="password-form" class="settings section">
+      <h4>Password</h4>
+      <input type="password" name="current" placeholder="Current password" autocomplete="current-password" required>
+      <input type="password" name="next" placeholder="New password (8+ characters)" autocomplete="new-password" minlength="8" required>
+      <div class="settings-foot"><span class="muted">Signs out your other devices.</span><button class="primary" type="submit">Change password</button></div>
+    </form>
+    <div class="settings section">
+      <h4>Your data</h4>
+      <div class="settings-foot"><span class="muted">Every chat, attachment and usage record, as JSON.</span><a class="ghost-btn" href="/api/me/export" download>Export</a></div>
+      <form id="delete-form" class="danger-zone">
+        <p class="muted">Deleting your account removes every chat, share link and usage record, and cancels any paid plan. This can't be undone.</p>
+        <div class="share-link"><input type="password" name="password" placeholder="Password to confirm" autocomplete="current-password" required><button class="danger-btn" type="submit">Delete account</button></div>
+      </form>
+    </div>
   </dialog>
 
   <dialog id="share" class="modal">

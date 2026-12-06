@@ -598,11 +598,23 @@ $('#open-settings').onclick = () => {
   $('#instructions').value = state.me.instructions ?? ''; countInstructions();
   $('#settings').showModal(); $('#instructions').focus();
 };
+$('#password-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  try { await api('/api/me/password', { current: f.get('current'), next: f.get('next') }); e.target.reset(); toast('Password changed. Other devices are signed out.'); }
+  catch (err) { toast(err.message); }
+};
+$('#delete-form').onsubmit = async (e) => {
+  e.preventDefault();
+  if (!confirm('Delete your account and everything in it? This cannot be undone.')) return;
+  try { await api('/api/me', { password: new FormData(e.target).get('password') }, 'DELETE'); location.href = '/'; }
+  catch (err) { toast(err.message); }
+};
 $('#settings-form').onsubmit = async (e) => {
   e.preventDefault();
   try {
     const r = await api('/api/me/instructions', { instructions: $('#instructions').value }, 'PUT');
-    state.me.instructions = r.instructions; $('#settings').close(); toast(r.instructions ? 'Instructions saved' : 'Instructions cleared');
+    state.me.instructions = r.instructions; toast(r.instructions ? 'Instructions saved' : 'Instructions cleared');
   } catch (err) { toast(err.message); }
 };
 

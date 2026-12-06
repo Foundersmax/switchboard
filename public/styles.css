@@ -221,7 +221,7 @@ td.n, th.n { text-align: right; }
 .edit-box textarea { width: 100%; background: none; border: 0; outline: none; resize: vertical; min-height: 60px; }
 .edit-actions { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; }
 .edit-actions .muted { margin-right: auto; }
-.ghost-btn { padding: 5px 12px; border-radius: 8px; border: 1px solid var(--line-2); font-size: 13px; }
+.ghost-btn { padding: 5px 12px; border-radius: 8px; border: 1px solid var(--line-2); font-size: 13px; text-decoration: none; color: inherit; }
 .primary.small { padding: 5px 14px; font-size: 13px; border-radius: 8px; }
 @media (hover: none) { .msg.user .edit { opacity: 1; position: static; display: block; margin-left: auto; } }
 
@@ -260,3 +260,12 @@ td.n, th.n { text-align: right; }
 .shared-title { max-width: 820px; margin: 0 auto; padding: 24px 24px 0; }
 .shared-title h1 { font-size: 24px; letter-spacing: -.02em; margin: 0 0 4px; }
 .shared-foot { max-width: 820px; margin: 0 auto; padding: 24px 24px 60px; text-align: center; color: var(--muted); font-size: 14px; }
+
+#settings { max-height: 90vh; overflow-y: auto; }
+.settings h4 { margin: 0; font-size: 14px; }
+.settings.section { border-top: 1px solid var(--line); }
+.settings input[type=password] { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; outline: none; }
+.settings input[type=password]:focus { border-color: var(--line-2); }
+.danger-zone { display: grid; gap: 10px; margin-top: 6px; padding: 12px; border: 1px solid #5a2a2a; border-radius: 12px; }
+.danger-btn { background: #3a1717; color: var(--bad); border: 1px solid #5a2a2a; border-radius: 10px; padding: 8px 14px; font-weight: 600; white-space: nowrap; }
+.danger-btn:hover { background: #4a1c1c; }

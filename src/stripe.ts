@@ -51,3 +51,11 @@ export function planChange(event: any): { userId: number; plan: Tier; customer?:
   }
   return null;
 }
+
+/** Deletes a Stripe customer, which cancels their subscriptions at once. */
+export async function deleteCustomer(secretKey: string, customer: string) {
+  const res = await fetch(`https://api.stripe.com/v1/customers/${encodeURIComponent(customer)}`, {
+    method: 'DELETE', headers: { authorization: `Bearer ${secretKey}` },
+  });
+  if (!res.ok && res.status !== 404) throw new Error(((await res.json().catch(() => ({}))) as any).error?.message ?? 'Stripe could not cancel the subscription');
+}
