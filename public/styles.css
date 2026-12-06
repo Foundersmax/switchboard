@@ -179,6 +179,7 @@ kbd { font: 11px var(--mono); color: var(--muted); border: 1px solid var(--line-
 .auto-card { grid-column: 1 / -1; background: linear-gradient(135deg, #1d1830, #17171c); }
 
 #usage-body { padding: 20px; display: grid; gap: 22px; }
+#usage-body > * { min-width: 0; overflow-x: auto; }
 .plans { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .plan { border: 1px solid var(--line); border-radius: 14px; padding: 16px; background: var(--panel-2); display: grid; gap: 8px; align-content: start; }
 .plan.current { border-color: var(--accent-2); }
@@ -202,6 +203,19 @@ td.n, th.n { text-align: right; }
   .model-pill kbd, .demo-tag { display: none; }
   .starters, .plans { grid-template-columns: 1fr; }
   .segmented button { padding: 4px 8px; }
+  .topbar { gap: 8px; padding: 10px 12px; }
+  .share-btn { padding: 6px 10px; }
+  .share-text, kbd { display: none; }
+  .composer { padding: 8px 12px 14px; }
+  .messages { padding: 20px 16px 12px; }
+  .lanes { grid-auto-columns: 86%; padding: 8px 16px 20px; scroll-snap-type: x mandatory; }
+  .lane { scroll-snap-align: center; }
+  .modal { max-height: 92dvh; }
+  #usage-body { padding: 16px; }
+  /* iOS zooms into inputs under 16px; keep them at 16. */
+  input, textarea { font-size: 16px !important; }
+  .modal-head h3 { white-space: nowrap; }
+  #picker .modal-head h3 { display: none; }
 }
 
 /* Retry menu */
@@ -269,3 +283,5 @@ td.n, th.n { text-align: right; }
 .danger-zone { display: grid; gap: 10px; margin-top: 6px; padding: 12px; border: 1px solid #5a2a2a; border-radius: 12px; }
 .danger-btn { background: #3a1717; color: var(--bad); border: 1px solid #5a2a2a; border-radius: 10px; padding: 8px 14px; font-weight: 600; white-space: nowrap; }
 .danger-btn:hover { background: #4a1c1c; }
+.share-icon { display: none; }
+@media (max-width: 820px) { .share-icon { display: inline; } }

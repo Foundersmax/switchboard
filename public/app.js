@@ -153,7 +153,7 @@ function renderPill() {
   $('#pill-label').textContent = m ? m.label : 'Auto';
   $('#pill-dot').style.background = m ? color(m.provider) : '';
   $('#priority').style.display = m ? 'none' : '';
-  $('#input').placeholder = m ? `Message ${m.label}…` : 'Message any model. Auto picks the best fit…';
+  $('#input').placeholder = m ? `Message ${m.label}…` : matchMedia('(max-width: 820px)').matches ? 'Message any model…' : 'Message any model. Auto picks the best fit…';
 }
 
 function renderPicker(filter = '') {
@@ -380,7 +380,7 @@ function setView(v) {
   $('#open-picker').style.visibility = v === 'chat' ? '' : 'hidden';
   $('#priority').style.visibility = v === 'chat' ? '' : 'hidden';
   syncShareButton();
-  $('#input').placeholder = v === 'compare' ? 'One prompt, every model you picked…' : $('#input').placeholder;
+  $('#input').placeholder = v === 'compare' ? (matchMedia('(max-width: 820px)').matches ? 'One prompt, every model…' : 'One prompt, every model you picked…') : $('#input').placeholder;
   if (v === 'compare') renderCompare(); else renderPill();
   previewRoute();
 }
