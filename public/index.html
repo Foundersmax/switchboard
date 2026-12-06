@@ -18,9 +18,9 @@
         <input name="email" type="email" placeholder="Email" autocomplete="email" required>
         <input name="password" type="password" placeholder="Password (8+ characters)" autocomplete="current-password" minlength="8" required>
         <button class="primary" type="submit" id="auth-submit">Create account</button>
-        <p class="error" id="auth-error"></p>
+        <p class="error" id="auth-error" role="alert"></p>
       </form>
-      <button class="link" id="auth-toggle">Already have an account? Sign in</button>
+      <div class="auth-links"><button class="link" id="auth-toggle">Already have an account? Sign in</button><button class="link" id="auth-forgot" hidden>Forgot password?</button></div>
       <div class="provider-strip">
         <span style="--c:#d97757">Claude</span><span style="--c:#10a37f">GPT</span><span style="--c:#4285f4">Gemini</span><span style="--c:#e8e8e8">Grok</span><span style="--c:#4d6bfe">DeepSeek</span><span style="--c:#fa520f">Mistral</span>
       </div>

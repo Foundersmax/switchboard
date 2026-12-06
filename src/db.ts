@@ -38,6 +38,9 @@ export function openDb(path: string): DB {
   db.exec(`CREATE TABLE IF NOT EXISTS shares (
     token TEXT PRIMARY KEY, conversation_id INTEGER UNIQUE NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     upto INTEGER NOT NULL, created INTEGER NOT NULL)`);
+  // One-time password reset links; only a hash of the token is stored.
+  db.exec(`CREATE TABLE IF NOT EXISTS password_resets (
+    token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL)`);
   // Added after launch: custom instructions.
   const ucols2 = (db.prepare('PRAGMA table_info(users)').all() as any[]).map((c) => c.name);
   if (!ucols2.includes('instructions')) db.exec("ALTER TABLE users ADD COLUMN instructions TEXT NOT NULL DEFAULT ''");

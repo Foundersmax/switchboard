@@ -1,4 +1,4 @@
-import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import type { DB } from './db.ts';
 import { UserError } from './types.ts';
 import { PLANS, PERIOD_MS } from './billing.ts';
@@ -97,3 +97,27 @@ export function confirmDelete(db: DB, userId: number, password: string): string 
 
 /** Removes the account and, by cascade, its sessions, chats, share links and usage. */
 export const deleteUser = (db: DB, userId: number) => db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+
+export const RESET_TTL_MS = 60 * 60 * 1000;
+const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
+
+/** A one-hour reset token for the account with this email, or null if there is none. */
+export function createReset(db: DB, email: string): { token: string; userId: number; email: string } | null {
+  const u = db.prepare('SELECT id, email FROM users WHERE email = ?').get(email.trim().toLowerCase()) as any;
+  if (!u) return null;
+  const token = randomBytes(32).toString('base64url');
+  db.prepare('DELETE FROM password_resets WHERE user_id = ? OR expires < ?').run(u.id, Date.now()); // one live link at a time
+  db.prepare('INSERT INTO password_resets (token_hash, user_id, expires) VALUES (?, ?, ?)').run(sha256(token), u.id, Date.now() + RESET_TTL_MS);
+  return { token, userId: u.id, email: u.email };
+}
+
+/** Uses a reset token: sets the password, ends every session, and returns the user. */
+export function useReset(db: DB, token: string, password: string): User {
+  const r = db.prepare('SELECT user_id, expires FROM password_resets WHERE token_hash = ?').get(sha256(token)) as any;
+  if (!r || r.expires < Date.now()) throw new UserError('This reset link has expired or was already used. Ask for a new one.');
+  if (password.length < 8) throw new UserError('Password must be at least 8 characters.');
+  db.prepare('UPDATE users SET pass = ? WHERE id = ?').run(hash(password), r.user_id);
+  db.prepare('DELETE FROM password_resets WHERE user_id = ?').run(r.user_id);
+  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(r.user_id);
+  return getUser(db, r.user_id)!;
+}

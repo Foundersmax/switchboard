@@ -61,22 +61,45 @@ const pips = (n) => `<span class="pips">${[1, 2, 3, 4, 5].map((i) => `<i class="
 
 // --- Auth ----------------------------------------------------------------------
 
-let signingUp = true;
+// Modes: signup, login, forgot (ask for a link), reset (set a new password from the link).
+const resetToken = new URLSearchParams(location.search).get('reset');
+let mode = resetToken ? 'reset' : 'signup';
+function setMode(m) {
+  mode = m;
+  const f = $('#auth-form');
+  f.email.hidden = f.email.disabled = m === 'reset';
+  f.password.hidden = f.password.disabled = m === 'forgot';
+  f.password.placeholder = m === 'reset' ? 'New password (8+ characters)' : 'Password (8+ characters)';
+  f.password.autocomplete = m === 'login' ? 'current-password' : 'new-password';
+  $('#auth-submit').textContent = { signup: 'Create account', login: 'Sign in', forgot: 'Email me a reset link', reset: 'Set new password' }[m];
+  $('#auth-toggle').textContent = m === 'signup' ? 'Already have an account? Sign in' : m === 'login' ? 'New here? Create an account' : 'Back to sign in';
+  $('#auth-forgot').hidden = m !== 'login';
+  $('#auth-error').textContent = ''; $('#auth-error').classList.remove('ok');
+}
 $('#auth-toggle').onclick = () => {
-  signingUp = !signingUp;
-  $('#auth-submit').textContent = signingUp ? 'Create account' : 'Sign in';
-  $('#auth-toggle').textContent = signingUp ? 'Already have an account? Sign in' : 'New here? Create an account';
-  $('#auth-error').textContent = '';
+  if (mode === 'reset') history.replaceState(null, '', '/');
+  setMode(mode === 'signup' ? 'login' : mode === 'login' ? 'signup' : 'login');
 };
+$('#auth-forgot').onclick = () => setMode('forgot');
 $('#auth-form').onsubmit = async (e) => {
   e.preventDefault();
   const f = new FormData(e.target); $('#auth-submit').disabled = true;
+  const msg = $('#auth-error'); msg.classList.remove('ok');
   try {
-    state.me = await api(signingUp ? '/api/auth/signup' : '/api/auth/login', { email: f.get('email'), password: f.get('password') });
+    if (mode === 'forgot') {
+      await api('/api/auth/forgot', { email: f.get('email') });
+      msg.textContent = 'If that email has an account, a reset link is on its way. It works for one hour.'; msg.classList.add('ok');
+      return;
+    }
+    if (mode === 'reset') {
+      state.me = await api('/api/auth/reset', { token: resetToken, password: f.get('password') });
+      history.replaceState(null, '', '/'); toast('Password changed. You are signed in.');
+    } else state.me = await api(mode === 'signup' ? '/api/auth/signup' : '/api/auth/login', { email: f.get('email'), password: f.get('password') });
     await boot();
-  } catch (err) { $('#auth-error').textContent = err.message; }
+  } catch (err) { msg.textContent = err.message; }
   finally { $('#auth-submit').disabled = false; }
 };
+setMode(mode);
 $('#logout').onclick = async () => { await api('/api/auth/logout', {}); location.reload(); };
 
 // --- Account + sidebar ----------------------------------------------------------
@@ -643,6 +666,7 @@ async function boot() {
 }
 
 (async () => {
+  if (resetToken) { $('#auth').hidden = false; return; } // a reset link always shows the reset form
   try { state.me = await api('/api/me'); await boot(); }
   catch { $('#auth').hidden = false; }
 })();

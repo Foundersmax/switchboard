@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { openDb, type DB } from './db.ts';
 import { loadCatalog, tierAllows } from './catalog.ts';
 import { buildRegistry, type Registry } from './providers/index.ts';
-import { createSession, endSession, login, setPlan, signup, userFromToken, type User, setInstructions, systemFor, changePassword, confirmDelete, deleteUser } from './auth.ts';
+import { createSession, endSession, login, setPlan, signup, userFromToken, type User, setInstructions, systemFor, changePassword, confirmDelete, deleteUser, createReset, useReset } from './auth.ts';
+import { mailer, type Mailer } from './mail.ts';
 import { available, run, type Ctx, type GatewayEvent } from './gateway.ts';
 import { route, type Priority } from './router.ts';
 import { PLANS } from './billing.ts';
@@ -21,7 +22,7 @@ const MAX_BODY = 48 * 1024 * 1024; // images and PDFs ride in the body as base64
 const MAX_COMPARE = 4;
 
 export interface AppOptions {
-  db?: DB; catalog?: Model[]; registry?: Registry; env?: NodeJS.ProcessEnv;
+  db?: DB; catalog?: Model[]; registry?: Registry; env?: NodeJS.ProcessEnv; mail?: Mailer;
 }
 
 class HttpError extends Error {
@@ -108,6 +109,7 @@ export function createApp(opts: AppOptions = {}) {
   const env = opts.env ?? process.env;
   const db = opts.db ?? openDb(env.DATABASE_PATH ?? 'switchboard.db');
   const catalog = opts.catalog ?? loadCatalog();
+  const sendMail = opts.mail ?? mailer(env);
   const registry = opts.registry ?? buildRegistry(env, env.DEMO_MODE !== '0');
   const ctx: Ctx = { db, catalog, registry, system: SYSTEM, maxTokens: Number(env.MAX_OUTPUT_TOKENS ?? 8192) };
   const limit = limiter(Number(env.RATE_LIMIT_PER_MIN ?? 30));
@@ -146,6 +148,25 @@ export function createApp(opts: AppOptions = {}) {
   const routes: Record<string, (req: IncomingMessage, res: ServerResponse, p: string[]) => Promise<void> | void> = {
     'POST /api/auth/signup': async (req, res) => { authLimit(ip(req)); const b = await parse(req); session(res, signup(db, String(b.email ?? ''), String(b.password ?? '')), 201); },
     'POST /api/auth/login': async (req, res) => { authLimit(ip(req)); const b = await parse(req); session(res, login(db, String(b.email ?? ''), String(b.password ?? ''))); },
+    // Same answer whether or not the email has an account, and the mail goes out after
+    // the reply, so neither the response nor its timing reveals who has signed up.
+    'POST /api/auth/forgot': async (req, res) => {
+      authLimit(ip(req)); const b = await parse(req);
+      const email = String(b.email ?? '').trim().toLowerCase();
+      authLimit(`forgot:${email}`);
+      const reset = createReset(db, email);
+      json(res, 200, { ok: true });
+      if (reset) {
+        sendMail({
+          to: reset.email, subject: 'Reset your Switchboard password',
+          text: `Someone asked to reset the password for this Switchboard account.\n\nSet a new password here (the link works once, for one hour):\n${baseUrl}/?reset=${reset.token}\n\nIf it wasn't you, ignore this email; your password stays the same.`,
+        }).catch((e) => console.error('Password reset email failed:', e));
+      }
+    },
+    'POST /api/auth/reset': async (req, res) => {
+      authLimit(ip(req)); const b = await parse(req);
+      session(res, useReset(db, String(b.token ?? ''), String(b.password ?? '')));
+    },
     'POST /api/auth/logout': (req, res) => {
       const t = cookie(req, 'sb'); if (t) endSession(db, t);
       json(res, 200, { ok: true }, { 'set-cookie': `sb=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secure}` });
