@@ -22,6 +22,10 @@ export function costUsd(m: Model, input: number, output: number, cacheRead = 0, 
 
 export const usageCost = (m: Model, u: Usage) => costUsd(m, u.input, u.output, u.cacheRead, u.cacheWrite);
 
+/** What an unverified free account gets: enough to try things, not enough to farm. */
+export const UNVERIFIED_CREDITS = 200;
+export const allowance = (plan: Tier, verified: boolean) => (plan === 'free' && !verified ? UNVERIFIED_CREDITS : PLANS[plan].credits);
+
 export const credits = (usd: number) => Math.max(1, Math.ceil(usd * 1000));
 
 /** Worst-case cost of a request, checked before it is sent. */

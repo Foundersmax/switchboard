@@ -1,10 +1,10 @@
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import type { DB } from './db.ts';
 import { UserError } from './types.ts';
-import { PLANS, PERIOD_MS } from './billing.ts';
+import { PLANS, PERIOD_MS, allowance } from './billing.ts';
 import type { Tier } from './types.ts';
 
-export interface User { id: number; email: string; plan: Tier; credits: number; period_start: number; instructions: string }
+export interface User { id: number; email: string; plan: Tier; credits: number; period_start: number; instructions: string; verified: boolean }
 
 export const MAX_INSTRUCTIONS = 4000;
 
@@ -24,7 +24,7 @@ export function signup(db: DB, email: string, password: string): User {
   const now = Date.now();
   const { lastInsertRowid } = db.prepare(
     'INSERT INTO users (email, pass, plan, credits, period_start, created) VALUES (?, ?, ?, ?, ?, ?)',
-  ).run(email, hash(password), 'free', PLANS.free.credits, now, now);
+  ).run(email, hash(password), 'free', allowance('free', false), now, now);
   return getUser(db, Number(lastInsertRowid))!;
 }
 
@@ -44,9 +44,10 @@ export const endSession = (db: DB, token: string) => db.prepare('DELETE FROM ses
 
 /** Loads the user and rolls their credit allowance over when a period ends. */
 export function getUser(db: DB, id: number): User | undefined {
-  const u = db.prepare('SELECT id, email, plan, credits, period_start, instructions FROM users WHERE id = ?').get(id) as User | undefined;
+  const u = db.prepare('SELECT id, email, plan, credits, period_start, instructions, verified FROM users WHERE id = ?').get(id) as User | undefined;
+  if (u) u.verified = !!u.verified;
   if (u && Date.now() - u.period_start > PERIOD_MS) {
-    u.credits = PLANS[u.plan].credits;
+    u.credits = allowance(u.plan, u.verified);
     u.period_start = Date.now();
     db.prepare('UPDATE users SET credits = ?, period_start = ? WHERE id = ?').run(u.credits, u.period_start, id);
   }
@@ -61,8 +62,9 @@ export function userFromToken(db: DB, token: string | undefined): User | undefin
 
 export function setPlan(db: DB, userId: number, plan: Tier, customer?: string) {
   // A new plan starts a fresh period with its full allowance.
+  const verified = !!(db.prepare('SELECT verified FROM users WHERE id = ?').get(userId) as any)?.verified;
   db.prepare('UPDATE users SET plan = ?, credits = ?, period_start = ?, stripe_customer = COALESCE(?, stripe_customer) WHERE id = ?')
-    .run(plan, PLANS[plan].credits, Date.now(), customer ?? null, userId);
+    .run(plan, allowance(plan, verified), Date.now(), customer ?? null, userId);
 }
 
 export function setInstructions(db: DB, userId: number, text: string): string {
@@ -118,6 +120,33 @@ export function useReset(db: DB, token: string, password: string): User {
   if (password.length < 8) throw new UserError('Password must be at least 8 characters.');
   db.prepare('UPDATE users SET pass = ? WHERE id = ?').run(hash(password), r.user_id);
   db.prepare('DELETE FROM password_resets WHERE user_id = ?').run(r.user_id);
+  markVerified(db, r.user_id); // the link reached their inbox
   db.prepare('DELETE FROM sessions WHERE user_id = ?').run(r.user_id);
+  return getUser(db, r.user_id)!;
+}
+
+export const VERIFY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** A seven-day email verification token, replacing any earlier one. */
+export function createVerification(db: DB, userId: number): string {
+  const token = randomBytes(32).toString('base64url');
+  db.prepare('DELETE FROM email_verifications WHERE user_id = ? OR expires < ?').run(userId, Date.now());
+  db.prepare('INSERT INTO email_verifications (token_hash, user_id, expires) VALUES (?, ?, ?)').run(sha256(token), userId, Date.now() + VERIFY_TTL_MS);
+  return token;
+}
+
+/** Marks the email verified and tops a free account up to the full allowance. Idempotent. */
+export function markVerified(db: DB, userId: number) {
+  const u = getUser(db, userId);
+  if (!u || u.verified) return;
+  const topUp = allowance(u.plan, true) - allowance(u.plan, false);
+  db.prepare('UPDATE users SET verified = 1, credits = credits + ? WHERE id = ?').run(topUp, userId);
+  db.prepare('DELETE FROM email_verifications WHERE user_id = ?').run(userId);
+}
+
+export function useVerification(db: DB, token: string): User {
+  const r = db.prepare('SELECT user_id, expires FROM email_verifications WHERE token_hash = ?').get(sha256(token)) as any;
+  if (!r || r.expires < Date.now()) throw new UserError('This verification link has expired or was already used. Send a new one from the app.');
+  markVerified(db, r.user_id);
   return getUser(db, r.user_id)!;
 }

@@ -288,3 +288,6 @@ td.n, th.n { text-align: right; }
 
 .auth-links { display: flex; flex-direction: column; gap: 8px; align-items: center; }
 .error.ok { color: var(--ok); }
+
+.verify-banner { margin: 8px 0; padding: 10px 12px; border: 1px solid #4b3f80; background: #1d1830; border-radius: 10px; font-size: 12.5px; line-height: 1.45; color: #d8d2f5; }
+.verify-banner .link { font-size: 12.5px; padding: 0; }

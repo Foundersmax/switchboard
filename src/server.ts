@@ -6,11 +6,11 @@ import { fileURLToPath } from 'node:url';
 import { openDb, type DB } from './db.ts';
 import { loadCatalog, tierAllows } from './catalog.ts';
 import { buildRegistry, type Registry } from './providers/index.ts';
-import { createSession, endSession, login, setPlan, signup, userFromToken, type User, setInstructions, systemFor, changePassword, confirmDelete, deleteUser, createReset, useReset } from './auth.ts';
+import { createSession, endSession, login, setPlan, signup, userFromToken, type User, setInstructions, systemFor, changePassword, confirmDelete, deleteUser, createReset, useReset, createVerification, useVerification } from './auth.ts';
 import { mailer, type Mailer } from './mail.ts';
 import { available, run, type Ctx, type GatewayEvent } from './gateway.ts';
 import { route, type Priority } from './router.ts';
-import { PLANS } from './billing.ts';
+import { PLANS, allowance } from './billing.ts';
 import { cleanFiles } from './documents.ts';
 import { createCheckout, planChange, verifyWebhook, deleteCustomer } from './stripe.ts';
 import { UserError, type Image, type Model, type Msg, type Tier } from './types.ts';
@@ -127,7 +127,7 @@ export function createApp(opts: AppOptions = {}) {
     const token = createSession(db, user.id);
     json(res, status, me(user), { 'set-cookie': `sb=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000${secure}` });
   };
-  const me = (u: User) => ({ id: u.id, email: u.email, plan: u.plan, credits: u.credits, allowance: PLANS[u.plan].credits, periodStart: u.period_start, instructions: u.instructions });
+  const me = (u: User) => ({ id: u.id, email: u.email, plan: u.plan, credits: u.credits, allowance: allowance(u.plan, u.verified), verified: u.verified, periodStart: u.period_start, instructions: u.instructions });
 
   const ownConversation = (u: User, id: number) => {
     const c = db.prepare('SELECT * FROM conversations WHERE id = ? AND user_id = ?').get(id, u.id) as any;
@@ -145,8 +145,32 @@ export function createApp(opts: AppOptions = {}) {
     return s ? { url: `${baseUrl}/s/${s.token}`, upToDate: s.upto >= (lastMessageId(conversationId) ?? 0) } : null;
   };
 
+  const sendVerification = (u: User) => {
+    const token = createVerification(db, u.id);
+    sendMail({
+      to: u.email, subject: 'Verify your Switchboard email',
+      text: `Welcome to Switchboard.\n\nVerify your email to unlock your full ${PLANS.free.credits.toLocaleString('en-US')} free credits:\n${baseUrl}/?verify=${token}\n\nThe link works for seven days. If you didn't sign up, ignore this email.`,
+    }).catch((e) => console.error('Verification email failed:', e));
+  };
+
   const routes: Record<string, (req: IncomingMessage, res: ServerResponse, p: string[]) => Promise<void> | void> = {
-    'POST /api/auth/signup': async (req, res) => { authLimit(ip(req)); const b = await parse(req); session(res, signup(db, String(b.email ?? ''), String(b.password ?? '')), 201); },
+    'POST /api/auth/signup': async (req, res) => {
+      authLimit(ip(req)); const b = await parse(req);
+      const user = signup(db, String(b.email ?? ''), String(b.password ?? ''));
+      session(res, user, 201);
+      sendVerification(user);
+    },
+    'POST /api/auth/verify': async (req, res) => {
+      authLimit(ip(req)); const b = await parse(req);
+      const u = useVerification(db, String(b.token ?? ''));
+      json(res, 200, { ok: true, credits: u.credits, allowance: allowance(u.plan, u.verified) });
+    },
+    'POST /api/me/verify-email': (req, res) => {
+      const u = authed(req); authLimit(`verify:${u.id}`);
+      if (u.verified) return json(res, 200, { ok: true, verified: true });
+      sendVerification(u);
+      json(res, 200, { ok: true });
+    },
     'POST /api/auth/login': async (req, res) => { authLimit(ip(req)); const b = await parse(req); session(res, login(db, String(b.email ?? ''), String(b.password ?? ''))); },
     // Same answer whether or not the email has an account, and the mail goes out after
     // the reply, so neither the response nor its timing reveals who has signed up.

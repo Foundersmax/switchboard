@@ -110,6 +110,25 @@ function renderAccount() {
   $('#credit-text').textContent = plural(me.credits, 'credit');
   $('#credit-bar').style.width = `${Math.min(100, (me.credits / me.allowance) * 100)}%`;
   $('#email').textContent = me.email;
+  $('#verify-banner').hidden = me.verified !== false || me.plan !== 'free';
+}
+$('#resend-verify').onclick = async (e) => {
+  e.target.disabled = true;
+  try { await api('/api/me/verify-email', {}); toast(`Sent. Check ${state.me.email}.`); }
+  catch (err) { toast(err.message); }
+  finally { setTimeout(() => (e.target.disabled = false), 30_000); }
+};
+
+// Opening the emailed link verifies, signed in or not, then carries on as normal.
+async function verifyFromLink() {
+  const token = new URLSearchParams(location.search).get('verify');
+  if (!token) return;
+  history.replaceState(null, '', '/');
+  try {
+    const r = await api('/api/auth/verify', { token });
+    if (state.me) { state.me.verified = true; state.me.credits = r.credits; state.me.allowance = r.allowance; renderAccount(); }
+    toast(`Email verified. You now have ${plural(r.credits, 'credit')}.`);
+  } catch (err) { toast(err.message); }
 }
 
 /** Text with each case-insensitive match of q wrapped in <mark>, safely escaped. */
@@ -669,4 +688,5 @@ async function boot() {
   if (resetToken) { $('#auth').hidden = false; return; } // a reset link always shows the reset form
   try { state.me = await api('/api/me'); await boot(); }
   catch { $('#auth').hidden = false; }
+  await verifyFromLink();
 })();

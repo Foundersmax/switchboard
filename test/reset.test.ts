@@ -7,7 +7,7 @@ import { mailer, type Mail } from '../src/mail.ts';
 test('password reset: same reply for unknown emails, one-time link, ends old sessions', async () => {
   const db = openDb(':memory:');
   const sent: Mail[] = [];
-  const server = createApp({ db, env: { DEMO_MODE: '1', PUBLIC_URL: 'https://sb.test', TRUST_PROXY: '1' } as any, mail: async (m) => { sent.push(m); } }).listen(0);
+  const server = createApp({ db, env: { DEMO_MODE: '1', PUBLIC_URL: 'https://sb.test', TRUST_PROXY: '1' } as any, mail: async (m) => { if (/Reset/.test(m.subject)) sent.push(m); } }).listen(0);
   const base = `http://127.0.0.1:${(server.address() as any).port}`;
   let clients = 0;
   const client = () => {

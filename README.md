@@ -25,6 +25,7 @@ It runs with no keys: providers without a key give clearly labelled demo replies
 - **Share links.** A read-only link to a chat, frozen at the moment you share it; update it or turn it off any time. Attachments show by name only.
 - **Account controls.** Change password (signs out other devices), export everything as JSON, or delete the account, which cancels any paid plan in Stripe first.
 - **Forgot password.** Emailed reset link that works once, for an hour, and signs out every other device. The reply is the same whether or not an account exists.
+- **Email verification.** New free accounts start with 200 credits; verifying the emailed link tops them up to the full 2,000, so throwaway signups can't farm free credits. A password reset also counts as verifying; paid plans are unaffected.
 - **One currency.** 1 credit = $0.001 of real model cost on every provider. The output cap shrinks to fit the balance, so users never overspend.
 - **Plans.** Free, Pro ($20, 15k credits) and Max ($60, 50k credits) unlock model tiers. Stripe Checkout and a signed webhook handle upgrades and cancellations.
 
@@ -51,7 +52,7 @@ Adding a model means adding a line to `models.json`. Adding a provider means wri
   - **Gemini 3.8 Flash** goes from $0.75 / $3.75 to $1.50 / $7.50 on 2027-01-01.
 - **Set `DEMO_MODE=0`** so models without keys are hidden.
 - **Set `PUBLIC_URL`** (e.g. `https://switchboard.app`) so share links point at the live site.
-- **Email:** set `RESEND_API_KEY` and `EMAIL_FROM` (a sender on a domain verified in Resend) so password reset emails go out. Without them, development prints the link to the server log and production refuses to pretend it sent.
+- **Email:** set `RESEND_API_KEY` and `EMAIL_FROM` (a sender on a domain verified in Resend) so verification and password reset emails go out. Without them, development prints the link to the server log and production refuses to pretend it sent.
 - **Stripe:** create Pro and Max prices, set `STRIPE_*`, and point a webhook at `/api/billing/webhook` for `checkout.session.completed` and `customer.subscription.deleted`.
 - **Deploy:** `docker build -t switchboard .` and mount a volume at `/data`. SQLite suits a single instance; move to Postgres before scaling out.
 - **Review provider terms.** Reselling model access is allowed under some provider terms and restricted under others. Check each one.
