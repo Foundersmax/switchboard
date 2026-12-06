@@ -9,6 +9,7 @@ import { buildRegistry, type Registry } from './providers/index.ts';
 import { createSession, endSession, getUser, login, setPlan, signup, userFromToken, type User, setInstructions, systemFor, changePassword, confirmDelete, deleteUser, createReset, useReset, createVerification, useVerification } from './auth.ts';
 import { mailer, type Mailer } from './mail.ts';
 import { adminStats, isAdmin } from './admin.ts';
+import { checkConfig } from './config.ts';
 import { available, run, type Ctx, type GatewayEvent } from './gateway.ts';
 import { route, type Priority } from './router.ts';
 import { PLANS, allowance } from './billing.ts';
@@ -482,7 +483,7 @@ export function createApp(opts: AppOptions = {}) {
     }
   };
 
-  return createServer(async (req, res) => {
+  const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://x');
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
     if (env.NODE_ENV === 'production') res.setHeader('strict-transport-security', 'max-age=31536000; includeSubDomains');
@@ -497,6 +498,10 @@ export function createApp(opts: AppOptions = {}) {
         if (!hit) throw new HttpError(404, 'Not found');
         return await hit.fn(req, res, hit.params);
       }
+      if (url.pathname === '/healthz') {
+        try { db.prepare('SELECT 1').get(); return json(res, 200, { ok: true }, { 'cache-control': 'no-store' }); }
+        catch { return json(res, 503, { ok: false }); }
+      }
       const rel = url.pathname === '/' ? 'index.html' : url.pathname === '/admin' ? 'admin.html' : /^\/s\/[\w-]+$/.test(url.pathname) ? 'share.html' : normalize(url.pathname.slice(1));
       if (rel.startsWith('..')) throw new HttpError(404, 'Not found');
       const body = await readFile(join(PUBLIC, rel)).catch(() => null);
@@ -510,9 +515,32 @@ export function createApp(opts: AppOptions = {}) {
       json(res, status, { error: status === 500 ? 'Something went wrong.' : (e as Error).message });
     }
   });
+  if (!opts.db) server.on('close', () => db.close());
+  return server;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
+  const { errors, warnings } = checkConfig(process.env);
+  for (const w of warnings) console.warn(`Config warning: ${w}`);
+  if (errors.length) {
+    for (const e of errors) console.error(`Config error: ${e}`);
+    console.error('Not starting. Fix the settings above; see "Before launch" in the README.');
+    process.exit(1);
+  }
   const port = Number(process.env.PORT ?? 8787);
-  createApp().listen(port, () => console.log(`Switchboard on http://localhost:${port}`));
+  const server = createApp().listen(port, () => console.log(`Switchboard on http://localhost:${port}`));
+
+  // On a redeploy, stop taking new requests and let answers that are streaming finish.
+  const grace = Number(process.env.SHUTDOWN_GRACE_MS ?? 25_000);
+  let stopping = false;
+  const stop = (signal: string) => {
+    if (stopping) return;
+    stopping = true;
+    console.log(`${signal}: finishing open requests (up to ${grace / 1000}s), then exiting.`);
+    server.close(() => process.exit(0));
+    server.closeIdleConnections();
+    setTimeout(() => { server.closeAllConnections(); process.exit(0); }, grace).unref();
+  };
+  process.on('SIGTERM', () => stop('SIGTERM'));
+  process.on('SIGINT', () => stop('SIGINT'));
 }

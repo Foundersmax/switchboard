@@ -13,6 +13,9 @@ const FACTORIES: Record<string, { env: string; make: (key: string) => Provider }
   mistral:   { env: 'MISTRAL_API_KEY',   make: (k) => openaiCompatibleProvider('mistral', k, 'https://api.mistral.ai/v1') },
 };
 
+/** Environment variables that hold provider API keys. */
+export const PROVIDER_KEYS = Object.values(FACTORIES).map((f) => f.env);
+
 export interface Registry { get(id: string): Provider | undefined; live(id: string): boolean }
 
 /** Live provider where a key is set; demo stand-in otherwise (if demo is on). */
