@@ -111,6 +111,7 @@ function renderAccount() {
   $('#credit-bar').style.width = `${Math.min(100, (me.credits / me.allowance) * 100)}%`;
   $('#email').textContent = me.email;
   $('#verify-banner').hidden = me.verified !== false || me.plan !== 'free';
+  $('#open-admin').hidden = !me.admin;
 }
 $('#resend-verify').onclick = async (e) => {
   e.target.disabled = true;

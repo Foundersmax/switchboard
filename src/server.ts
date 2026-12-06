@@ -8,6 +8,7 @@ import { loadCatalog, tierAllows } from './catalog.ts';
 import { buildRegistry, type Registry } from './providers/index.ts';
 import { createSession, endSession, login, setPlan, signup, userFromToken, type User, setInstructions, systemFor, changePassword, confirmDelete, deleteUser, createReset, useReset, createVerification, useVerification } from './auth.ts';
 import { mailer, type Mailer } from './mail.ts';
+import { adminStats, isAdmin } from './admin.ts';
 import { available, run, type Ctx, type GatewayEvent } from './gateway.ts';
 import { route, type Priority } from './router.ts';
 import { PLANS, allowance } from './billing.ts';
@@ -127,7 +128,7 @@ export function createApp(opts: AppOptions = {}) {
     const token = createSession(db, user.id);
     json(res, status, me(user), { 'set-cookie': `sb=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000${secure}` });
   };
-  const me = (u: User) => ({ id: u.id, email: u.email, plan: u.plan, credits: u.credits, allowance: allowance(u.plan, u.verified), verified: u.verified, periodStart: u.period_start, instructions: u.instructions });
+  const me = (u: User) => ({ admin: isAdmin(u.email, env.ADMIN_EMAILS) || undefined, id: u.id, email: u.email, plan: u.plan, credits: u.credits, allowance: allowance(u.plan, u.verified), verified: u.verified, periodStart: u.period_start, instructions: u.instructions });
 
   const ownConversation = (u: User, id: number) => {
     const c = db.prepare('SELECT * FROM conversations WHERE id = ? AND user_id = ?').get(id, u.id) as any;
@@ -396,6 +397,12 @@ export function createApp(opts: AppOptions = {}) {
       res.end();
     },
 
+    // Operators only. Anyone else gets the same 404 as a route that doesn't exist.
+    'GET /api/admin/stats': (req, res) => {
+      const u = authed(req);
+      if (!isAdmin(u.email, env.ADMIN_EMAILS)) throw new HttpError(404, 'Not found');
+      json(res, 200, adminStats(db, catalog), { 'cache-control': 'no-store' });
+    },
     'GET /api/usage': (req, res) => {
       const u = authed(req);
       const byModel = db.prepare(`SELECT model, COUNT(*) AS requests, SUM(input_tokens) AS input, SUM(output_tokens) AS output,
@@ -456,7 +463,7 @@ export function createApp(opts: AppOptions = {}) {
         if (!hit) throw new HttpError(404, 'Not found');
         return await hit.fn(req, res, hit.params);
       }
-      const rel = url.pathname === '/' ? 'index.html' : /^\/s\/[\w-]+$/.test(url.pathname) ? 'share.html' : normalize(url.pathname.slice(1));
+      const rel = url.pathname === '/' ? 'index.html' : url.pathname === '/admin' ? 'admin.html' : /^\/s\/[\w-]+$/.test(url.pathname) ? 'share.html' : normalize(url.pathname.slice(1));
       if (rel.startsWith('..')) throw new HttpError(404, 'Not found');
       const body = await readFile(join(PUBLIC, rel)).catch(() => null);
       if (!body) throw new HttpError(404, 'Not found');
