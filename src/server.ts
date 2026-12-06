@@ -15,7 +15,7 @@ import { route, type Priority } from './router.ts';
 import { PLANS, allowance } from './billing.ts';
 import { cleanFiles } from './documents.ts';
 import { createCheckout, createPortal, planChange, verifyWebhook, deleteCustomer } from './stripe.ts';
-import { UserError, type Image, type Model, type Msg, type Tier } from './types.ts';
+import { UserError, type Image, type Model, type Msg, type Tier, type Attachment } from './types.ts';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
 // Scripts only from our own files (no inline script anywhere), no framing, and links
@@ -36,6 +36,15 @@ const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js
 const SYSTEM = 'You are a helpful assistant inside Switchboard, a multi-model AI workspace. Answer clearly; use Markdown where it helps.';
 const MAX_BODY = 48 * 1024 * 1024; // images and PDFs ride in the body as base64
 const MAX_COMPARE = 4;
+// Compare answers are kept briefly so one can become a chat. Kept on the server, never sent back
+// by the browser, so nobody can save (and share) an answer a model didn't give.
+const COMPARE_TTL_MS = 30 * 60 * 1000;
+const COMPARES_PER_USER = 5;
+
+interface KeptCompare {
+  userId: number; at: number; text: string; images?: Image[]; files?: Attachment[];
+  lanes: { model: string; text: string; input: number; output: number; credits: number }[];
+}
 
 export interface AppOptions {
   db?: DB; catalog?: Model[]; registry?: Registry; env?: NodeJS.ProcessEnv; mail?: Mailer;
@@ -153,6 +162,14 @@ export function createApp(opts: AppOptions = {}) {
   const history = (conversationId: number, beforeId = Number.MAX_SAFE_INTEGER): Msg[] =>
     (db.prepare('SELECT role, content, images, files FROM messages WHERE conversation_id = ? AND id < ? ORDER BY id').all(conversationId, beforeId) as any[])
       .map((m) => ({ role: m.role, content: m.content, images: m.images ? JSON.parse(m.images) : undefined, files: m.files ? JSON.parse(m.files) : undefined }));
+
+  const compares = new Map<string, KeptCompare>();
+  const keepCompare = (id: string, c: KeptCompare) => {
+    for (const [k, v] of compares) if (Date.now() - v.at > COMPARE_TTL_MS) compares.delete(k);
+    const mine = [...compares].filter(([, v]) => v.userId === c.userId);
+    for (const [k] of mine.slice(0, Math.max(0, mine.length - COMPARES_PER_USER + 1))) compares.delete(k); // oldest first
+    compares.set(id, c);
+  };
 
   const lastMessageId = (conversationId: number) =>
     (db.prepare('SELECT MAX(id) AS id FROM messages WHERE conversation_id = ?').get(conversationId) as any).id as number | null;
@@ -408,11 +425,36 @@ export function createApp(opts: AppOptions = {}) {
       res.on('close', () => ac.abort());
       const send = sse(res);
       const streams = models.map((model) => run(ctx, { user: u, model, messages: [{ role: 'user', content: text, images, files }], system: systemFor(SYSTEM, u), signal: ac.signal }));
+      const compareId = randomBytes(12).toString('base64url');
+      const kept: KeptCompare = { userId: u.id, at: Date.now(), text, images, files, lanes: [] };
+      keepCompare(compareId, kept);
       for await (const [lane, ev] of merge(streams)) {
-        if (ev.type === 'done') { const { text: _t, ...rest } = ev; send({ lane, ...rest }); }
-        else send({ lane, ...ev });
+        if (ev.type === 'done') {
+          const { text: answer, ...rest } = ev;
+          kept.lanes[lane] = { model: ev.model, text: answer, input: ev.input, output: ev.output, credits: ev.credits };
+          send({ lane, ...rest, compareId });
+        } else send({ lane, ...ev });
       }
       res.end();
+    },
+    // Turn one Compare answer into a normal chat with that model.
+    'POST /api/compare/continue': async (req, res) => {
+      const u = authed(req); const b = await parse(req);
+      const c = compares.get(String(b.compareId ?? ''));
+      const lane = c && c.userId === u.id && Date.now() - c.at < COMPARE_TTL_MS ? c.lanes[Number(b.lane)] : undefined;
+      if (!lane) throw new HttpError(404, 'That comparison has expired. Run it again to continue from it.');
+      const now = Date.now();
+      db.exec('BEGIN');
+      try {
+        const id = Number(db.prepare('INSERT INTO conversations (user_id, title, created, updated) VALUES (?, ?, ?, ?)')
+          .run(u.id, (c!.text || c!.files?.[0]?.name || 'Comparison').slice(0, 60), now, now).lastInsertRowid);
+        db.prepare('INSERT INTO messages (conversation_id, role, content, images, files, created) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(id, 'user', c!.text, c!.images ? JSON.stringify(c!.images) : null, c!.files ? JSON.stringify(c!.files) : null, now);
+        db.prepare('INSERT INTO messages (conversation_id, role, content, model, route, input_tokens, output_tokens, credits, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(id, 'assistant', lane.text, lane.model, 'picked from Compare', lane.input, lane.output, lane.credits, now);
+        db.exec('COMMIT');
+        json(res, 200, { id, model: lane.model });
+      } catch (e) { db.exec('ROLLBACK'); throw e; }
     },
 
     // Operators only. Anyone else gets the same 404 as a route that doesn't exist.

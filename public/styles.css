@@ -318,3 +318,4 @@ td.n, th.n { text-align: right; }
 .notice-actions button { color: var(--text); background: var(--panel); }
 .notice-actions .primary { color: #fff; background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
 .msg.ai.failed .actions { display: none; }
+.lane-continue { margin: auto 14px 14px; align-self: flex-start; }

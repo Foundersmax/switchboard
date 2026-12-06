@@ -513,6 +513,9 @@ async function runCompare(text) {
         lane.done = performance.now() - t0;
         stats.textContent = `${secs(lane.first)} first · ${secs(lane.done)} total · ${fmt(ev.credits)} cr`;
         state.me.credits = ev.balance; renderAccount();
+        const go = el('<button class="ghost-btn lane-continue">Continue in chat →</button>');
+        go.onclick = () => continueFromCompare(ev.compareId, ev.lane, go);
+        lane.node.append(go);
       } else if (ev.type === 'error') body.innerHTML = `<div class="notice bad">${esc(ev.message)}</div>`;
     }, ac.signal);
     const finished = L.filter((l) => l.done);
@@ -522,6 +525,18 @@ async function runCompare(text) {
     }
   } catch (err) { if (err.name !== 'AbortError') toast(err.message); }
   finally { if (state.streaming === ac) { state.streaming = null; setSending(false); } }
+}
+
+async function continueFromCompare(compareId, lane, button) {
+  if (state.streaming) return;
+  button.disabled = true;
+  try {
+    const r = await api('/api/compare/continue', { compareId, lane });
+    state.model = r.model; localStorage.sbModel = r.model; // keep talking to the model you picked
+    delete $('#lanes').dataset.ran;
+    await openConversation(r.id);
+    $('#input').focus();
+  } catch (e) { toast(e.message); button.disabled = false; }
 }
 
 $('#open-compare').onclick = () => { stopStreaming(); setView('compare'); $('#app').classList.remove('nav-open'); $('#input').focus(); };

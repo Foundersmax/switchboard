@@ -18,7 +18,7 @@ It runs with no keys: providers without a key give clearly labelled demo replies
 - **Auto routing.** A fast, local classifier reads each message (code, reasoning, writing, research, creative, long context, images, quick question) and scores every model the user's plan allows. *Best / Balanced / Fast* sets the quality-vs-cost trade-off. The composer shows which model Auto will use as you type.
 - **Failover.** If a provider rate-limits or goes down before the first token, the request moves to the next-best model and the user sees why.
 - **Documents.** Attach PDFs and text or code files. Claude, Gemini and GPT read PDFs natively (layout, tables, charts); other models get the extracted text, so any model can answer about any document.
-- **Compare.** One prompt, up to four models, streamed in parallel with time to first token, total time and cost per model.
+- **Compare.** One prompt, up to four models, streamed in parallel with time to first token, total time and cost per model. "Continue in chat" turns the answer you like into a normal chat with that model, at no extra cost.
 - **Prompt caching.** Each turn reuses the earlier conversation (and attached documents) from the provider's cache where it can: on by default for Claude, automatic on OpenAI, Gemini and Grok. Cached tokens bill at the provider's cache rate, so long threads cost less, and users see the saving.
 - **Custom instructions.** Tell Switchboard once who you are and how you like answers; every model gets it, in chat and Compare.
 - **Chat search.** Search every chat by title or by anything said in it; matches are highlighted with a snippet.
