@@ -120,8 +120,8 @@ export function createApp(opts: AppOptions = {}) {
     if (!c) throw new HttpError(404, 'Conversation not found');
     return c;
   };
-  const history = (conversationId: number): Msg[] =>
-    (db.prepare('SELECT role, content, images FROM messages WHERE conversation_id = ? ORDER BY id').all(conversationId) as any[])
+  const history = (conversationId: number, beforeId = Number.MAX_SAFE_INTEGER): Msg[] =>
+    (db.prepare('SELECT role, content, images FROM messages WHERE conversation_id = ? AND id < ? ORDER BY id').all(conversationId, beforeId) as any[])
       .map((m) => ({ role: m.role, content: m.content, images: m.images ? JSON.parse(m.images) : undefined }));
 
   const routes: Record<string, (req: IncomingMessage, res: ServerResponse, p: string[]) => Promise<void> | void> = {
@@ -168,8 +168,9 @@ export function createApp(opts: AppOptions = {}) {
       const u = authed(req); limit(u.id);
       const b = await parse(req);
       const retry = b.retry === true; // re-answer the last message, replacing the previous answer
+      const editFrom = Number(b.editFrom) || 0; // rewrite an earlier user message; drops everything after it
       const text = String(b.message ?? '').trim();
-      const images = cleanImages(b.images);
+      let images = cleanImages(b.images);
       const now = Date.now();
       let convId = Number(b.conversationId) || 0;
       let messages: Msg[];
@@ -181,6 +182,14 @@ export function createApp(opts: AppOptions = {}) {
         if (last?.role !== 'assistant') throw new HttpError(400, 'Nothing to retry.');
         replaces = last.id;
         messages = history(convId).slice(0, -1);
+      } else if (editFrom) {
+        if (!convId) throw new HttpError(400, 'Nothing to edit.');
+        ownConversation(u, convId);
+        const orig = db.prepare('SELECT role, images FROM messages WHERE id = ? AND conversation_id = ?').get(editFrom, convId) as any;
+        if (orig?.role !== 'user') throw new HttpError(400, 'Only your own messages can be edited.');
+        images ??= orig.images ? JSON.parse(orig.images) : undefined; // an edit keeps the original images
+        if (!text && !images) throw new HttpError(400, 'Say something first.');
+        messages = [...history(convId, editFrom), { role: 'user' as const, content: text, images }];
       } else {
         if (!text && !images) throw new HttpError(400, 'Say something first.');
         if (convId) ownConversation(u, convId);
@@ -198,16 +207,26 @@ export function createApp(opts: AppOptions = {}) {
       for await (const ev of run(ctx, { user: u, model: String(b.model ?? 'auto'), priority: b.priority as Priority, messages, signal: ac.signal })) {
         if (ev.type === 'route') routeInfo = ev;
         if (ev.type === 'done') {
-          // Save only once it succeeds, so a failed turn can simply be sent again.
-          if (replaces) db.prepare('DELETE FROM messages WHERE id = ?').run(replaces);
-          else db.prepare('INSERT INTO messages (conversation_id, role, content, images, created) VALUES (?, ?, ?, ?, ?)')
-            .run(convId, 'user', text, images ? JSON.stringify(images) : null, now);
-          db.prepare('INSERT INTO messages (conversation_id, role, content, model, route, input_tokens, output_tokens, credits, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-            .run(convId, 'assistant', ev.text, ev.model, routeInfo?.type === 'route' ? routeInfo.reason : null, ev.input, ev.output, ev.credits, Date.now());
-          db.prepare('UPDATE conversations SET updated = ? WHERE id = ?').run(Date.now(), convId);
-          finished = true;
-          const { text: _t, ...rest } = ev;
-          send(rest);
+          // Save only once it succeeds, so a failed turn leaves the thread as it was.
+          let userMessageId: number | undefined;
+          db.exec('BEGIN');
+          try {
+            if (replaces) db.prepare('DELETE FROM messages WHERE id = ?').run(replaces);
+            else {
+              if (editFrom) db.prepare('DELETE FROM messages WHERE conversation_id = ? AND id >= ?').run(convId, editFrom);
+              userMessageId = Number(db.prepare('INSERT INTO messages (conversation_id, role, content, images, created) VALUES (?, ?, ?, ?, ?)')
+                .run(convId, 'user', text, images ? JSON.stringify(images) : null, now).lastInsertRowid);
+            }
+            const assistantMessageId = Number(db.prepare('INSERT INTO messages (conversation_id, role, content, model, route, input_tokens, output_tokens, credits, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+              .run(convId, 'assistant', ev.text, ev.model, routeInfo?.type === 'route' ? routeInfo.reason : null, ev.input, ev.output, ev.credits, Date.now()).lastInsertRowid);
+            db.prepare('UPDATE conversations SET updated = ? WHERE id = ?').run(Date.now(), convId);
+            // Editing the opening message renames the chat to match.
+            if (editFrom && !history(convId, editFrom).length) db.prepare('UPDATE conversations SET title = ? WHERE id = ?').run((text || 'Image').slice(0, 60), convId);
+            db.exec('COMMIT');
+            finished = true;
+            const { text: _t, ...rest } = ev;
+            send({ ...rest, userMessageId, assistantMessageId });
+          } catch (e) { db.exec('ROLLBACK'); throw e; }
         } else send(ev);
       }
       if (!finished && !history(convId).length) db.prepare('DELETE FROM conversations WHERE id = ?').run(convId);

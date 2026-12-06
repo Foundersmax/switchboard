@@ -210,3 +210,17 @@ td.n, th.n { text-align: right; }
 .menu-pop button { display: flex; align-items: center; gap: 8px; text-align: left; padding: 7px 10px; border-radius: 8px; font-size: 13px; color: var(--text); border: 0; }
 .menu-pop button:hover { background: #22222a; }
 .msg.ai:last-child .actions, .actions:has(.menu-pop) { opacity: 1; }
+
+/* Editing a sent message */
+.msg.user { position: relative; }
+.msg.user .edit { position: absolute; left: -48px; top: 8px; font-size: 12px; color: var(--muted); opacity: 0; transition: opacity .15s; }
+.msg.user:hover .edit { opacity: 1; }
+.msg.user .edit:hover { color: var(--text); }
+.msg.user.editing { width: min(640px, 85%); }
+.msg.user.editing > .text, .msg.user.editing > .edit, .msg.user.editing > .imgs { display: none; }
+.edit-box textarea { width: 100%; background: none; border: 0; outline: none; resize: vertical; min-height: 60px; }
+.edit-actions { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; }
+.edit-actions .muted { margin-right: auto; }
+.ghost-btn { padding: 5px 12px; border-radius: 8px; border: 1px solid var(--line-2); font-size: 13px; }
+.primary.small { padding: 5px 14px; font-size: 13px; border-radius: 8px; }
+@media (hover: none) { .msg.user .edit { opacity: 1; position: static; display: block; margin-left: auto; } }

@@ -64,3 +64,30 @@ test('cannot read another user\'s conversation or post cross-site', async () => 
   assert.equal(res.status, 403);
   cookie = mine;
 });
+
+test('editing an earlier message rewrites the thread from there', async () => {
+  cookie = '';
+  await call('/api/auth/signup', { email: 'ed@example.com', password: 'password123' });
+  const pixel = { mediaType: 'image/png', data: 'iVBORw0KGgo=' };
+  const a = await events(await call('/api/chat', { model: 'claude-haiku-5-5', message: 'First question', images: [pixel] }));
+  const convId = a[0].id;
+  const firstUserId = a.at(-1).userMessageId;
+  await events(await call('/api/chat', { conversationId: convId, model: 'claude-haiku-5-5', message: 'Second question' }));
+
+  // A failed edit (plan-gated model) changes nothing.
+  const blocked = await events(await call('/api/chat', { conversationId: convId, editFrom: firstUserId, model: 'claude-opus-5-5', message: 'nope' }));
+  assert.equal(blocked.at(-1).code, 'upgrade');
+  assert.equal((await (await call(`/api/conversations/${convId}`)).json()).messages.length, 4);
+
+  const edited = await events(await call('/api/chat', { conversationId: convId, editFrom: firstUserId, model: 'gemini-3.8-flash', message: 'Better first question' }));
+  const reply = edited.filter((e) => e.type === 'text').map((e) => e.text).join('');
+  assert.ok(reply.includes('1 message'), 'later messages are not sent to the model');
+  const conv = await (await call(`/api/conversations/${convId}`)).json();
+  assert.deepEqual(conv.messages.map((m: any) => m.content.slice(0, 21)), ['Better first question', conv.messages[1].content.slice(0, 21)]);
+  assert.equal(conv.messages[0].images, 1, 'the original image is kept');
+  assert.equal(conv.messages[0].id, edited.at(-1).userMessageId);
+  assert.equal(conv.title, 'Better first question');
+
+  // Only your own user messages, in this thread, can be edited.
+  assert.equal((await call('/api/chat', { conversationId: convId, editFrom: conv.messages[1].id, message: 'x' })).status, 400);
+});

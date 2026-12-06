@@ -13,7 +13,7 @@ It runs with no keys: providers without a key give clearly labelled demo replies
 
 ## What it does
 
-- **Retry with any model.** Rerun the latest answer on another model; the new answer replaces the old one.
+- **Retry and edit.** Rerun the latest answer on any model, or edit an earlier message and resend it; the thread is rewritten from that point, and only once the new answer arrives.
 - **One thread, any model.** History is stored in a provider-neutral format, so a conversation can move from Claude to Gemini to Grok on any turn.
 - **Auto routing.** A fast, local classifier reads each message (code, reasoning, writing, research, creative, long context, images, quick question) and scores every model the user's plan allows. *Best / Balanced / Fast* sets the quality-vs-cost trade-off. The composer shows which model Auto will use as you type.
 - **Failover.** If a provider rate-limits or goes down before the first token, the request moves to the next-best model and the user sees why.

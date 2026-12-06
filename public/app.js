@@ -161,7 +161,7 @@ async function openConversation(id) {
   state.conversationId = id; setView('chat');
   $('#messages').innerHTML = ''; $('#empty').hidden = true;
   for (const m of c.messages) {
-    if (m.role === 'user') addUser(m.content, m.images ? [`${m.images} image${m.images > 1 ? 's' : ''}`] : []);
+    if (m.role === 'user') addUser(m.content, m.images ? [`${m.images} image${m.images > 1 ? 's' : ''}`] : [], m.id);
     else {
       const ai = addAI();
       const model = modelById(m.model);
@@ -243,16 +243,41 @@ function previewRoute() {
 
 // --- Chat --------------------------------------------------------------------
 
-function addUser(text, imgs = []) {
+function addUser(text, imgs = [], id) {
   $('#empty').hidden = true;
-  const node = el('<div class="msg user"></div>');
+  const node = el('<div class="msg user"><button class="edit" title="Edit and resend">Edit</button></div>');
+  if (id) node.dataset.id = id;
+  node.raw = text;
+  node.querySelector('.edit').onclick = () => editMessage(node);
   if (imgs.length) {
     const box = el('<div class="imgs"></div>');
     for (const i of imgs) box.append(i.startsWith('data:') ? Object.assign(document.createElement('img'), { src: i }) : document.createTextNode(`📎 ${i}`));
     node.append(box);
   }
-  node.append(document.createTextNode(text));
+  node.append(Object.assign(document.createElement('span'), { className: 'text', textContent: text }));
   $('#messages').append(node); scrollDown(true);
+  return node;
+}
+
+// Turn a sent message back into a text box; sending rewrites the thread from here.
+function editMessage(node) {
+  if (state.streaming) return toast('Wait for the current answer to finish.');
+  if (!node.dataset.id) return toast('Still saving this message. Try again in a moment.');
+  if (node.querySelector('textarea')) return;
+  const box = el(`<div class="edit-box"><textarea rows="3"></textarea><div class="edit-actions">
+    <span class="muted">Replaces this message and everything after it.</span>
+    <button type="button" class="ghost-btn">Cancel</button><button type="button" class="primary small">Send</button></div></div>`);
+  const ta = box.querySelector('textarea'); ta.value = node.raw;
+  node.classList.add('editing'); node.append(box);
+  ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+  const close = () => { box.remove(); node.classList.remove('editing'); };
+  box.querySelector('.ghost-btn').onclick = close;
+  const go = () => { const t = ta.value.trim(); if (!t) return; close(); send(t, null, node); };
+  box.querySelector('.primary').onclick = go;
+  ta.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); go(); }
+    if (e.key === 'Escape') { e.stopPropagation(); close(); }
+  });
 }
 
 function addAI() {
@@ -299,24 +324,35 @@ function setSending(on) {
   const b = $('#send'); b.classList.toggle('stop', on); b.textContent = on ? '■' : '↑'; b.setAttribute('aria-label', on ? 'Stop' : 'Send');
 }
 
-async function send(text, retry) {
-  const images = retry ? [] : state.images.map((i) => ({ mediaType: i.mediaType, data: i.data }));
-  if (!retry) { addUser(text, state.images.map((i) => i.url)); state.images = []; renderAttachments(); }
+async function send(text, retry, edit) {
+  const images = retry || edit ? [] : state.images.map((i) => ({ mediaType: i.mediaType, data: i.data }));
+  let userNode = edit;
+  // An edit hides the rest of the thread until the new answer lands, then drops it.
+  const later = [];
+  if (edit) {
+    for (let n = edit.nextElementSibling; n; n = n.nextElementSibling) later.push(n);
+    later.forEach((n) => (n.hidden = true));
+    edit.dataset.before = edit.raw; edit.raw = text; edit.querySelector('.text').textContent = text;
+  } else if (!retry) { userNode = addUser(text, state.images.map((i) => i.url)); state.images = []; renderAttachments(); }
   const ai = addAI(); const body = ai.querySelector('.body');
   if (retry) { retry.retry.replaceWith(ai); }
+  let ok = false;
   let raw = ''; let frame = 0;
   const paint = () => { frame = 0; body.innerHTML = md(raw); body.classList.add('cursor'); scrollDown(); };
   const ac = new AbortController(); state.streaming = ac; setSending(true);
   try {
     const payload = retry
       ? { conversationId: state.conversationId, model: retry.model, priority: state.priority, retry: true }
-      : { conversationId: state.conversationId, model: state.model, priority: state.priority, message: text, images };
+      : { conversationId: state.conversationId, model: state.model, priority: state.priority, message: text, images, editFrom: edit ? Number(edit.dataset.id) : undefined };
     await stream('/api/chat', payload, (ev) => {
       if (ev.type === 'conversation') { if (!state.conversationId) { state.conversationId = ev.id; loadConversations(); } }
       else if (ev.type === 'route') setWho(ai, { label: ev.label, provider: ev.provider }, ev.auto || ev.reason.startsWith('failover') ? ev.reason : '');
       else if (ev.type === 'failover') notice(ai, `${esc(ev.from)} is unavailable right now, so ${esc(ev.to)} picked this up.`);
       else if (ev.type === 'text') { raw += ev.text; frame ||= requestAnimationFrame(paint); }
       else if (ev.type === 'done') {
+        ok = true;
+        if (ev.userMessageId && userNode) userNode.dataset.id = ev.userMessageId;
+        if (edit) loadConversations();
         ai.querySelector('.cost').textContent = `${plural(ev.credits, 'credit')} · ${plural(ev.input + ev.output, 'token')}`;
         state.me.credits = ev.balance; renderAccount();
       } else if (ev.type === 'error') {
@@ -329,6 +365,15 @@ async function send(text, retry) {
   } catch (err) {
     if (err.name !== 'AbortError') { body.innerHTML = ''; notice(ai, esc(err.message), true); }
   } finally {
+    if (edit) {
+      if (ok) later.forEach((n) => n.remove());
+      else { // the edit didn't go through: put the thread back as it was
+        const why = ai.querySelector('.notice')?.firstChild?.textContent;
+        ai.remove(); later.forEach((n) => (n.hidden = false));
+        edit.raw = edit.dataset.before; edit.querySelector('.text').textContent = edit.raw;
+        toast(why || 'Edit not sent.');
+      }
+    }
     if (retry && !raw) { // nothing new arrived: keep the old answer and say why
       const why = ai.querySelector('.notice')?.firstChild?.textContent;
       ai.replaceWith(retry.retry);
