@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb, type DB } from './db.ts';
 import { loadCatalog, tierAllows } from './catalog.ts';
 import { buildRegistry, type Registry } from './providers/index.ts';
-import { createSession, endSession, login, setPlan, signup, userFromToken, type User } from './auth.ts';
+import { createSession, endSession, login, setPlan, signup, userFromToken, type User, setInstructions, systemFor } from './auth.ts';
 import { available, run, type Ctx, type GatewayEvent } from './gateway.ts';
 import { route, type Priority } from './router.ts';
 import { PLANS } from './billing.ts';
@@ -114,7 +114,7 @@ export function createApp(opts: AppOptions = {}) {
     const token = createSession(db, user.id);
     json(res, status, me(user), { 'set-cookie': `sb=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000${secure}` });
   };
-  const me = (u: User) => ({ id: u.id, email: u.email, plan: u.plan, credits: u.credits, allowance: PLANS[u.plan].credits, periodStart: u.period_start });
+  const me = (u: User) => ({ id: u.id, email: u.email, plan: u.plan, credits: u.credits, allowance: PLANS[u.plan].credits, periodStart: u.period_start, instructions: u.instructions });
 
   const ownConversation = (u: User, id: number) => {
     const c = db.prepare('SELECT * FROM conversations WHERE id = ? AND user_id = ?').get(id, u.id) as any;
@@ -133,6 +133,10 @@ export function createApp(opts: AppOptions = {}) {
       json(res, 200, { ok: true }, { 'set-cookie': `sb=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secure}` });
     },
     'GET /api/me': (req, res) => json(res, 200, me(authed(req))),
+    'PUT /api/me/instructions': async (req, res) => {
+      const u = authed(req); const b = await parse(req);
+      json(res, 200, { instructions: setInstructions(db, u.id, String(b.instructions ?? '')) });
+    },
 
     'GET /api/models': (req, res) => {
       const u = authed(req);
@@ -212,7 +216,7 @@ export function createApp(opts: AppOptions = {}) {
 
       let routeInfo: GatewayEvent | undefined;
       let finished = false;
-      for await (const ev of run(ctx, { user: u, model: String(b.model ?? 'auto'), priority: b.priority as Priority, messages, signal: ac.signal })) {
+      for await (const ev of run(ctx, { user: u, model: String(b.model ?? 'auto'), priority: b.priority as Priority, messages, system: systemFor(SYSTEM, u), signal: ac.signal })) {
         if (ev.type === 'route') routeInfo = ev;
         if (ev.type === 'done') {
           // Save only once it succeeds, so a failed turn leaves the thread as it was.
@@ -253,7 +257,7 @@ export function createApp(opts: AppOptions = {}) {
       const ac = new AbortController();
       res.on('close', () => ac.abort());
       const send = sse(res);
-      const streams = models.map((model) => run(ctx, { user: u, model, messages: [{ role: 'user', content: text, images, files }], signal: ac.signal }));
+      const streams = models.map((model) => run(ctx, { user: u, model, messages: [{ role: 'user', content: text, images, files }], system: systemFor(SYSTEM, u), signal: ac.signal }));
       for await (const [lane, ev] of merge(streams)) {
         if (ev.type === 'done') { const { text: _t, ...rest } = ev; send({ lane, ...rest }); }
         else send({ lane, ...ev });

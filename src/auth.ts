@@ -4,7 +4,9 @@ import { UserError } from './types.ts';
 import { PLANS, PERIOD_MS } from './billing.ts';
 import type { Tier } from './types.ts';
 
-export interface User { id: number; email: string; plan: Tier; credits: number; period_start: number }
+export interface User { id: number; email: string; plan: Tier; credits: number; period_start: number; instructions: string }
+
+export const MAX_INSTRUCTIONS = 4000;
 
 const hash = (pw: string, salt = randomBytes(16).toString('hex')) =>
   `${salt}:${scryptSync(pw, salt, 32).toString('hex')}`;
@@ -42,7 +44,7 @@ export const endSession = (db: DB, token: string) => db.prepare('DELETE FROM ses
 
 /** Loads the user and rolls their credit allowance over when a period ends. */
 export function getUser(db: DB, id: number): User | undefined {
-  const u = db.prepare('SELECT id, email, plan, credits, period_start FROM users WHERE id = ?').get(id) as User | undefined;
+  const u = db.prepare('SELECT id, email, plan, credits, period_start, instructions FROM users WHERE id = ?').get(id) as User | undefined;
   if (u && Date.now() - u.period_start > PERIOD_MS) {
     u.credits = PLANS[u.plan].credits;
     u.period_start = Date.now();
@@ -62,3 +64,14 @@ export function setPlan(db: DB, userId: number, plan: Tier, customer?: string) {
   db.prepare('UPDATE users SET plan = ?, credits = ?, period_start = ?, stripe_customer = COALESCE(?, stripe_customer) WHERE id = ?')
     .run(plan, PLANS[plan].credits, Date.now(), customer ?? null, userId);
 }
+
+export function setInstructions(db: DB, userId: number, text: string): string {
+  text = text.trim();
+  if (text.length > MAX_INSTRUCTIONS) throw new UserError(`Keep instructions under ${MAX_INSTRUCTIONS} characters.`);
+  db.prepare('UPDATE users SET instructions = ? WHERE id = ?').run(text, userId);
+  return text;
+}
+
+/** The base system prompt plus the user's own instructions, if any. */
+export const systemFor = (base: string, u: User) =>
+  u.instructions ? `${base}\n\nThe user has asked you to follow these instructions:\n<user_instructions>\n${u.instructions}\n</user_instructions>` : base;

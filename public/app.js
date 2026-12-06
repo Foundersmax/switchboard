@@ -583,6 +583,22 @@ async function openUsage() {
 }
 $('#open-usage').onclick = openUsage;
 
+// --- Custom instructions ---------------------------------------------------------
+
+const countInstructions = () => { $('#instructions-count').textContent = `${fmt($('#instructions').value.length)} / 4,000`; };
+$('#instructions').oninput = countInstructions;
+$('#open-settings').onclick = () => {
+  $('#instructions').value = state.me.instructions ?? ''; countInstructions();
+  $('#settings').showModal(); $('#instructions').focus();
+};
+$('#settings-form').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    const r = await api('/api/me/instructions', { instructions: $('#instructions').value }, 'PUT');
+    state.me.instructions = r.instructions; $('#settings').close(); toast(r.instructions ? 'Instructions saved' : 'Instructions cleared');
+  } catch (err) { toast(err.message); }
+};
+
 // --- Keyboard + mobile ----------------------------------------------------------
 
 document.addEventListener('keydown', (e) => {

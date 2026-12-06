@@ -12,7 +12,7 @@ import { usageCost, credits, maxCredits } from './billing.ts';
 
 export interface Ctx { db: DB; catalog: Model[]; registry: Registry; system?: string; maxTokens?: number }
 
-export interface Turn { user: User; model: string; priority?: Priority; messages: Msg[]; signal?: AbortSignal }
+export interface Turn { user: User; model: string; priority?: Priority; messages: Msg[]; system?: string; signal?: AbortSignal }
 
 export type GatewayEvent =
   | { type: 'route'; model: string; label: string; provider: string; auto: boolean; reason: string }
@@ -67,7 +67,7 @@ export async function* run(ctx: Ctx, turn: Turn): AsyncGenerator<GatewayEvent> {
     let usage: Usage = { input: 0, output: 0 };
     try {
       const provider = ctx.registry.get(model.provider)!;
-      for await (const ev of provider.stream({ model, system: ctx.system, messages: turn.messages, maxTokens, signal: turn.signal })) {
+      for await (const ev of provider.stream({ model, system: turn.system ?? ctx.system, messages: turn.messages, maxTokens, signal: turn.signal })) {
         if (ev.type === 'text') { text += ev.text; yield ev; }
         else { const { type: _t, ...u } = ev; usage = u; }
       }

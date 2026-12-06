@@ -34,5 +34,8 @@ export function openDb(path: string): DB {
   const ucols = (db.prepare('PRAGMA table_info(usage)').all() as any[]).map((c) => c.name);
   if (!ucols.includes('cache_read_tokens')) db.exec('ALTER TABLE usage ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0');
   if (!ucols.includes('cache_write_tokens')) db.exec('ALTER TABLE usage ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0');
+  // Added after launch: custom instructions.
+  const ucols2 = (db.prepare('PRAGMA table_info(users)').all() as any[]).map((c) => c.name);
+  if (!ucols2.includes('instructions')) db.exec("ALTER TABLE users ADD COLUMN instructions TEXT NOT NULL DEFAULT ''");
   return db;
 }

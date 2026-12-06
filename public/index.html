@@ -39,7 +39,7 @@
           <div class="meter-top"><span id="plan-name">Free</span><span id="credit-text">0 credits</span></div>
           <div class="bar"><i id="credit-bar"></i></div>
         </button>
-        <div class="account-row"><span id="email" class="muted"></span><button class="link" id="logout">Sign out</button></div>
+        <div class="account-row"><span id="email" class="muted"></span><button class="link" id="open-settings">Instructions</button><button class="link" id="logout">Sign out</button></div>
       </div>
     </aside>
 
@@ -96,6 +96,15 @@
   </dialog>
 
   <!-- Usage & plans -->
+  <dialog id="settings" class="modal">
+    <div class="modal-head"><h3>Custom instructions</h3><button class="x" data-close>✕</button></div>
+    <form id="settings-form" class="settings">
+      <p class="muted">Every model reads these before each chat. Say who you are and how you like answers.</p>
+      <textarea id="instructions" maxlength="4000" rows="9" placeholder="I'm a backend engineer. Prefer TypeScript examples. Keep answers short and skip the preamble."></textarea>
+      <div class="settings-foot"><span id="instructions-count" class="muted">0 / 4000</span><button class="primary" type="submit">Save</button></div>
+    </form>
+  </dialog>
+
   <dialog id="usage" class="modal wide">
     <div class="modal-head"><h3>Usage &amp; plans</h3><button class="x" data-close>✕</button></div>
     <div id="usage-body"></div>
