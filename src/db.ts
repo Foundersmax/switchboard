@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { createHash } from 'node:crypto';
 
 export type DB = DatabaseSync;
 
@@ -51,5 +52,13 @@ export function openDb(path: string): DB {
   db.exec(`CREATE TABLE IF NOT EXISTS email_verifications (
     token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL)`);
   if (!ucols2.includes('instructions')) db.exec("ALTER TABLE users ADD COLUMN instructions TEXT NOT NULL DEFAULT ''");
+  // Version 1: session tokens are stored as SHA-256 hashes. Hash any older plain ones so nobody is signed out.
+  if ((db.prepare('PRAGMA user_version').get() as any).user_version < 1) {
+    const rows = db.prepare('SELECT token FROM sessions').all() as any[];
+    const update = db.prepare('UPDATE sessions SET token = ? WHERE token = ?');
+    db.exec('BEGIN');
+    for (const { token } of rows) update.run(createHash('sha256').update(token).digest('hex'), token);
+    db.exec('PRAGMA user_version = 1; COMMIT');
+  }
   return db;
 }

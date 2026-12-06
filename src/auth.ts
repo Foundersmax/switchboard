@@ -8,6 +8,8 @@ export interface User { id: number; email: string; plan: Tier; credits: number; 
 
 export const MAX_INSTRUCTIONS = 4000;
 
+export const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
+
 const hash = (pw: string, salt = randomBytes(16).toString('hex')) =>
   `${salt}:${scryptSync(pw, salt, 32).toString('hex')}`;
 
@@ -36,11 +38,12 @@ export function login(db: DB, email: string, password: string): User {
 
 export function createSession(db: DB, userId: number): string {
   const token = randomBytes(32).toString('base64url');
-  db.prepare('INSERT INTO sessions (token, user_id, expires) VALUES (?, ?, ?)').run(token, userId, Date.now() + PERIOD_MS);
+  db.prepare('DELETE FROM sessions WHERE expires < ?').run(Date.now()); // tidy as we go
+  db.prepare('INSERT INTO sessions (token, user_id, expires) VALUES (?, ?, ?)').run(sha256(token), userId, Date.now() + PERIOD_MS);
   return token;
 }
 
-export const endSession = (db: DB, token: string) => db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+export const endSession = (db: DB, token: string) => db.prepare('DELETE FROM sessions WHERE token = ?').run(sha256(token));
 
 /** Loads the user and rolls their credit allowance over when a period ends. */
 export function getUser(db: DB, id: number): User | undefined {
@@ -56,7 +59,7 @@ export function getUser(db: DB, id: number): User | undefined {
 
 export function userFromToken(db: DB, token: string | undefined): User | undefined {
   if (!token) return;
-  const s = db.prepare('SELECT user_id FROM sessions WHERE token = ? AND expires > ?').get(token, Date.now()) as any;
+  const s = db.prepare('SELECT user_id FROM sessions WHERE token = ? AND expires > ?').get(sha256(token), Date.now()) as any;
   return s ? getUser(db, s.user_id) : undefined;
 }
 
@@ -88,7 +91,7 @@ export function changePassword(db: DB, userId: number, current: string, next: st
   checkPassword(db, userId, current);
   if (next.length < 8) throw new UserError('Password must be at least 8 characters.');
   db.prepare('UPDATE users SET pass = ? WHERE id = ?').run(hash(next), userId);
-  db.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(userId, keepToken ?? '');
+  db.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(userId, keepToken ? sha256(keepToken) : '');
 }
 
 /** Checks the password and returns the Stripe customer to cancel, if any; deleteUser does the rest. */
@@ -101,7 +104,6 @@ export function confirmDelete(db: DB, userId: number, password: string): string 
 export const deleteUser = (db: DB, userId: number) => db.prepare('DELETE FROM users WHERE id = ?').run(userId);
 
 export const RESET_TTL_MS = 60 * 60 * 1000;
-const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
 /** A one-hour reset token for the account with this email, or null if there is none. */
 export function createReset(db: DB, email: string): { token: string; userId: number; email: string } | null {

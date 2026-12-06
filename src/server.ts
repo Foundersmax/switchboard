@@ -17,6 +17,20 @@ import { createCheckout, planChange, verifyWebhook, deleteCustomer } from './str
 import { UserError, type Image, type Model, type Msg, type Tier } from './types.ts';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
+// Scripts only from our own files (no inline script anywhere), no framing, and links
+// to other sites carry no path, so share, reset and verify tokens never leak in a Referer.
+export const SECURITY_HEADERS: Record<string, string> = {
+  'content-security-policy': [
+    "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:",
+    "connect-src 'self'", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
+  ].join('; '),
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'strict-origin-when-cross-origin',
+  'permissions-policy': 'camera=(), microphone=(), geolocation=()',
+  'cross-origin-opener-policy': 'same-origin',
+};
+
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
 const SYSTEM = 'You are a helpful assistant inside Switchboard, a multi-model AI workspace. Answer clearly; use Markdown where it helps.';
 const MAX_BODY = 48 * 1024 * 1024; // images and PDFs ride in the body as base64
@@ -452,6 +466,8 @@ export function createApp(opts: AppOptions = {}) {
 
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://x');
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
+    if (env.NODE_ENV === 'production') res.setHeader('strict-transport-security', 'max-age=31536000; includeSubDomains');
     try {
       if (url.pathname.startsWith('/api/')) {
         // Reject cross-site writes: cookie auth plus an Origin check.
@@ -467,7 +483,7 @@ export function createApp(opts: AppOptions = {}) {
       if (rel.startsWith('..')) throw new HttpError(404, 'Not found');
       const body = await readFile(join(PUBLIC, rel)).catch(() => null);
       if (!body) throw new HttpError(404, 'Not found');
-      res.writeHead(200, { 'content-type': MIME[extname(rel)] ?? 'application/octet-stream', 'x-content-type-options': 'nosniff' });
+      res.writeHead(200, { 'content-type': MIME[extname(rel)] ?? 'application/octet-stream' });
       res.end(body);
     } catch (e) {
       const status = e instanceof HttpError ? e.status : e instanceof UserError ? 400 : 500;
