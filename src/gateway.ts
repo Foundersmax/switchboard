@@ -4,7 +4,7 @@
 import type { DB } from './db.ts';
 import type { User } from './auth.ts';
 import type { Registry } from './providers/index.ts';
-import type { Model, Msg, Usage } from './types.ts';
+import type { Model, Msg, Tier, Usage } from './types.ts';
 import { ProviderError } from './types.ts';
 import { tierAllows } from './catalog.ts';
 import { classify, estimateTokens, rank, route, type Priority } from './router.ts';
@@ -19,7 +19,7 @@ export type GatewayEvent =
   | { type: 'failover'; from: string; to: string; error: string }
   | { type: 'text'; text: string }
   | ({ type: 'done'; model: string; text: string; credits: number; balance: number } & Required<Usage>)
-  | { type: 'error'; code: 'upgrade' | 'credits' | 'unavailable' | 'provider'; message: string };
+  | { type: 'error'; code: 'upgrade' | 'credits' | 'unavailable' | 'provider'; message: string; plan?: Tier; suggest?: { model: string; label: string } };
 
 const MAX_ATTEMPTS = 3;
 const MIN_OUTPUT = 256;
@@ -38,7 +38,7 @@ function candidates(ctx: Ctx, turn: Turn): { list: Model[]; reason: string; auto
   }
   const chosen = ctx.catalog.find((m) => m.id === turn.model);
   if (!chosen || !ctx.registry.get(chosen.provider)) return { type: 'error', code: 'unavailable', message: `Unknown model ${turn.model}.` };
-  if (!tierAllows(turn.user.plan, chosen)) return { type: 'error', code: 'upgrade', message: `${chosen.label} needs the ${chosen.tier} plan.` };
+  if (!tierAllows(turn.user.plan, chosen)) return { type: 'error', code: 'upgrade', plan: chosen.tier, message: `${chosen.label} needs the ${chosen.tier} plan.` };
   const backups = rank(pool, classify(turn.messages), turn.priority)
     .filter((m) => m.id !== chosen.id && m.quality >= chosen.quality - 1);
   return { list: [chosen, ...backups].slice(0, MAX_ATTEMPTS), reason: 'your pick', auto: false };
@@ -59,7 +59,12 @@ export async function* run(ctx: Ctx, turn: Turn): AsyncGenerator<GatewayEvent> {
     while (maxTokens > MIN_OUTPUT && maxCredits(model, inputTokens, maxTokens) > balance()) maxTokens = Math.floor(maxTokens / 2);
     if (maxCredits(model, inputTokens, maxTokens) > balance()) {
       if (i < plan.list.length - 1) { why = `${model.label} exceeds your balance`; continue; } // a cheaper backup may fit
-      return yield { type: 'error', code: 'credits', message: 'Not enough credits left this period. Upgrade or wait for your monthly reset.' };
+      // Backups stay close in quality, so a cheaper model further down may still fit: offer the cheapest.
+      const fit = available(ctx, turn.user)
+        .filter((m) => maxCredits(m, inputTokens, MIN_OUTPUT) <= balance())
+        .sort((a, b) => a.price.in + a.price.out - (b.price.in + b.price.out))[0];
+      return yield { type: 'error', code: 'credits', message: 'Not enough credits left this period. Upgrade or wait for your monthly reset.',
+        suggest: fit && { model: fit.id, label: fit.label } };
     }
 
     yield { type: 'route', model: model.id, label: model.label, provider: model.provider, auto: plan.auto, reason: why };

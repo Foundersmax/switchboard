@@ -62,3 +62,25 @@ test('long prompts are billed at the provider\'s long-context rate', async () =>
   assert.equal(costUsd(grok, 100_000, 1_000_000), 0.2 + 6);   // standard: $2 in, $6 out
   assert.equal(costUsd(grok, 300_000, 1_000_000), 1.2 + 12);  // whole request at $4 / $12
 });
+
+test('when the balance cannot cover the chosen model, the cheapest model that fits is offered', async () => {
+  const { ctx, user, db } = setup();
+  setPlan(db, user.id, 'pro');
+  db.prepare('UPDATE users SET credits = 5 WHERE id = ?').run(user.id);
+  // ~10K tokens: 46 credits on Opus and 8 or more on every backup close to it in quality, but 2 on Haiku.
+  const long = [{ role: 'user' as const, content: 'x'.repeat(40_000) }];
+  const err = (await collect(run(ctx, { user: getUser(db, user.id)!, model: 'claude-opus-5-5', messages: long }))).at(-1) as any;
+  assert.equal(err.code, 'credits');
+  assert.deepEqual(err.suggest, { model: 'claude-haiku-5-5', label: 'Claude Haiku 5.5' });
+
+  db.prepare('UPDATE users SET credits = 0 WHERE id = ?').run(user.id);
+  const empty = (await collect(run(ctx, { user: getUser(db, user.id)!, model: 'claude-opus-5-5', messages: long }))).at(-1) as any;
+  assert.equal(empty.suggest, undefined); // nothing fits an empty balance
+});
+
+test('a model above the plan names the plan it needs', async () => {
+  const { ctx, user } = setup();
+  const err = (await collect(run(ctx, { user, model: 'claude-opus-5-5', messages: msgs }))).at(-1) as any;
+  assert.equal(err.code, 'upgrade');
+  assert.equal(err.plan, 'pro');
+});

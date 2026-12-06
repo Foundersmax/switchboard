@@ -26,6 +26,7 @@ It runs with no keys: providers without a key give clearly labelled demo replies
 - **Account controls.** Change password (signs out other devices), export everything as JSON, or delete the account, which cancels any paid plan in Stripe first.
 - **Forgot password.** Emailed reset link that works once, for an hour, and signs out every other device. The reply is the same whether or not an account exists.
 - **Email verification.** New free accounts start with 200 credits; verifying the emailed link tops them up to the full 2,000, so throwaway signups can't farm free credits. A password reset also counts as verifying; paid plans are unaffected.
+- **Upgrade moments.** Below 15% of the allowance the meter turns amber with an upgrade nudge. When a request costs more than the balance, the message says when credits reset and offers one-click upgrade or the cheapest model that still fits, resent in place.
 - **Admin dashboard.** `/admin` shows monthly revenue, 30-day provider cost and margin, cost by provider and model, a 14-day trend, and the costliest users against what they pay. Visible only to `ADMIN_EMAILS`.
 - **Hardened by default.** A strict Content Security Policy (no inline scripts, no framing), referrer and permissions policies, HSTS in production, and session, reset and verification tokens stored only as SHA-256 hashes.
 - **One currency.** 1 credit = $0.001 of real model cost on every provider. The output cap shrinks to fit the balance, so users never overspend.

@@ -111,8 +111,16 @@ function renderAccount() {
   $('#credit-bar').style.width = `${Math.min(100, (me.credits / me.allowance) * 100)}%`;
   $('#email').textContent = me.email;
   $('#verify-banner').hidden = me.verified !== false || me.plan !== 'free';
+  const low = me.credits < me.allowance * 0.15;
+  $('#open-usage').classList.toggle('low', low);
+  const next = nextPlan(me.plan);
+  $('#low-banner').hidden = !low || !$('#verify-banner').hidden;
+  $('#low-text').textContent = me.credits < 1 ? 'Out of credits until your reset.' : `Running low: ${plural(me.credits, 'credit')} left.`;
+  $('#low-upgrade').hidden = !next;
+  if (next) $('#low-upgrade').textContent = `Upgrade to ${state.plans[next]?.name ?? next}`;
   $('#open-admin').hidden = !me.admin;
 }
+$('#low-upgrade').onclick = () => { const next = nextPlan(state.me.plan); if (next) checkout(next); };
 $('#resend-verify').onclick = async (e) => {
   e.target.disabled = true;
   try { await api('/api/me/verify-email', {}); toast(`Sent. Check ${state.me.email}.`); }
@@ -338,6 +346,32 @@ function setWho(node, model, why, credits) {
   if (credits != null) node.querySelector('.cost').textContent = plural(credits, 'credit');
 }
 
+// An out-of-credits or plan error, with the quickest ways forward as buttons.
+function errorNotice(ev, ai, userNode) {
+  const resets = new Date(state.me.periodStart + 30 * 864e5).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const text = ev.code === 'credits'
+    ? (state.me.credits < 1 ? `You've used all your credits for this period. They reset on ${resets}.` : `That needs more than your ${plural(state.me.credits, 'credit')} left. Credits reset on ${resets}.`)
+    : ev.message;
+  const n = el(`<div class="notice bad"><span>${esc(text)}</span><div class="notice-actions"></div></div>`);
+  const row = n.querySelector('.notice-actions');
+  const button = (label, primary, onclick) => { const b = el(`<button class="${primary ? 'primary small' : ''}"></button>`); b.textContent = label; b.onclick = onclick; row.append(b); };
+  const next = ev.plan ?? nextPlan(state.me.plan);
+  if (ev.code === 'credits' || ev.code === 'upgrade') {
+    if (next) button(`Upgrade to ${state.plans[next].name}`, true, () => checkout(next));
+    if (ev.suggest) button(`Answer with ${ev.suggest.label}`, false, () => resendWith(ev.suggest.model, ai, userNode));
+    else if (ev.code === 'upgrade') button('Answer with Auto', false, () => resendWith('auto', ai, userNode));
+    if (!next) button('See usage', false, openUsage);
+  }
+  return n;
+}
+const nextPlan = (plan) => ({ free: 'pro', pro: 'max' })[plan];
+function resendWith(model, ai, userNode) {
+  if (state.streaming) return;
+  const payload = { ...ai.payload, model };
+  ai.remove();
+  send(userNode?.raw ?? '', null, null, { userNode, payload });
+}
+
 function notice(node, html, bad) { node.querySelector('.notices').append(el(`<div class="notice ${bad ? 'bad' : ''}">${html}</div>`)); }
 
 let stickToBottom = true;
@@ -349,9 +383,9 @@ function setSending(on) {
   const b = $('#send'); b.classList.toggle('stop', on); b.textContent = on ? '■' : '↑'; b.setAttribute('aria-label', on ? 'Stop' : 'Send');
 }
 
-async function send(text, retry, edit) {
-  const images = retry || edit ? [] : state.images.map((i) => ({ mediaType: i.mediaType, data: i.data }));
-  let userNode = edit;
+async function send(text, retry, edit, again) {
+  const images = retry || edit || again ? [] : state.images.map((i) => ({ mediaType: i.mediaType, data: i.data }));
+  let userNode = edit || again?.userNode;
   // An edit hides the rest of the thread until the new answer lands, then drops it.
   const later = [];
   if (edit) {
@@ -359,8 +393,8 @@ async function send(text, retry, edit) {
     later.forEach((n) => (n.hidden = true));
     edit.dataset.before = edit.raw; edit.raw = text; edit.querySelector('.text').textContent = text;
   }
-  const files = retry || edit ? [] : takeDocs();
-  if (!retry && !edit) { userNode = addUser(text, state.images.map((i) => i.url), undefined, files); state.images = []; renderAttachments(); }
+  const files = retry || edit || again ? [] : takeDocs();
+  if (!retry && !edit && !again) { userNode = addUser(text, state.images.map((i) => i.url), undefined, files); state.images = []; renderAttachments(); }
   const ai = addAI(); const body = ai.querySelector('.body');
   if (retry) { retry.retry.replaceWith(ai); }
   let ok = false;
@@ -368,9 +402,10 @@ async function send(text, retry, edit) {
   const paint = () => { frame = 0; body.innerHTML = md(raw); body.classList.add('cursor'); scrollDown(); };
   const ac = new AbortController(); state.streaming = ac; setSending(true);
   try {
-    const payload = retry
+    const payload = again ? again.payload : retry
       ? { conversationId: state.conversationId, model: retry.model, priority: state.priority, retry: true }
       : { conversationId: state.conversationId, model: state.model, priority: state.priority, message: text, images, files, editFrom: edit ? Number(edit.dataset.id) : undefined };
+    ai.payload = payload;
     await stream('/api/chat', payload, (ev) => {
       if (ev.type === 'conversation') { if (!state.conversationId) { state.conversationId = ev.id; loadConversations(); } }
       else if (ev.type === 'route') setWho(ai, { label: ev.label, provider: ev.provider }, ev.auto || ev.reason.startsWith('failover') ? ev.reason : '');
@@ -385,9 +420,7 @@ async function send(text, retry, edit) {
         state.me.credits = ev.balance; renderAccount();
       } else if (ev.type === 'error') {
         body.innerHTML = '';
-        const n = el(`<div class="notice bad">${esc(ev.message)}</div>`);
-        if (ev.code === 'upgrade' || ev.code === 'credits') { const b = el('<button>See plans</button>'); b.onclick = openUsage; n.append(b); }
-        ai.querySelector('.notices').append(n);
+        ai.classList.add('failed'); if (ai.querySelector('.who b').textContent === 'Routing…') ai.querySelector('.who').hidden = true; ai.querySelector('.notices').append(errorNotice(ev, ai, userNode)); scrollDown(true);
       }
     }, ac.signal);
   } catch (err) {
@@ -572,6 +605,11 @@ document.addEventListener('click', (e) => {
 
 // --- Usage & plans ---------------------------------------------------------------
 
+async function checkout(plan) {
+  try { const r = await api('/api/billing/checkout', { plan }); location.href = r.url; return true; }
+  catch (e) { toast(e.message); return false; }
+}
+
 async function openUsage() {
   const u = await api('/api/usage'); state.me = { ...state.me, ...u }; renderAccount();
   const perks = {
@@ -591,11 +629,7 @@ async function openUsage() {
       <ul>${perks[id].map((x) => `<li>${x}</li>`).join('')}</ul>
       ${u.plan !== id && id !== 'free' ? `<button class="primary" data-plan="${id}">Upgrade to ${p.name}</button>` : ''}</div>`).join('')}</div>
     <div><h4 style="margin:0 0 6px">This period by model</h4>${rows ? `<table><tr><th>Model</th><th class="n">Requests</th><th class="n">Input tokens</th><th class="n">Cached</th><th class="n">Output tokens</th><th class="n">Credits</th></tr>${rows}</table>` : '<p class="muted">No usage yet this period.</p>'}</div>`;
-  for (const b of document.querySelectorAll('[data-plan]')) b.onclick = async () => {
-    b.disabled = true;
-    try { const r = await api('/api/billing/checkout', { plan: b.dataset.plan }); location.href = r.url; }
-    catch (e) { toast(e.message); b.disabled = false; }
-  };
+  for (const b of document.querySelectorAll('[data-plan]')) b.onclick = async () => { b.disabled = true; if (!(await checkout(b.dataset.plan))) b.disabled = false; };
   if (!$('#usage').open) $('#usage').showModal();
 }
 $('#open-usage').onclick = openUsage;
