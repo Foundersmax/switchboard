@@ -247,3 +247,16 @@ td.n, th.n { text-align: right; }
 .conv-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .conv small { color: var(--muted); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .conv mark { background: #8b7cf64d; color: inherit; border-radius: 3px; padding: 0 1px; }
+
+.share-btn { border: 1px solid var(--line); border-radius: 9px; padding: 6px 14px; font-size: 13px; color: var(--muted); margin-left: auto; }
+.share-btn:hover { color: var(--text); border-color: var(--line-2); }
+.share-btn + .demo-tag { margin-left: 0; }
+.share-link { display: flex; gap: 8px; }
+.share-link input { flex: 1; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; font: 13px var(--mono); outline: none; }
+.share-link .primary { padding: 8px 16px; }
+.link.danger { color: var(--bad); }
+.shared-head { max-width: 820px; margin: 0 auto; padding: 22px 24px 0; display: flex; align-items: center; gap: 12px; }
+.shared-head a { margin-left: auto; text-decoration: none; }
+.shared-title { max-width: 820px; margin: 0 auto; padding: 24px 24px 0; }
+.shared-title h1 { font-size: 24px; letter-spacing: -.02em; margin: 0 0 4px; }
+.shared-foot { max-width: 820px; margin: 0 auto; padding: 24px 24px 60px; text-align: center; color: var(--muted); font-size: 14px; }

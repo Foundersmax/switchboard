@@ -51,6 +51,7 @@
         <div class="segmented" id="priority" title="What Auto optimises for">
           <button data-p="best">Best</button><button data-p="balanced" class="on">Balanced</button><button data-p="fast">Fast</button>
         </div>
+        <button class="share-btn" id="open-share" hidden>Share</button>
         <span class="demo-tag" id="demo-tag" hidden title="Some providers have no API key yet; they answer with demo replies.">Demo mode</span>
       </header>
 
@@ -104,6 +105,11 @@
       <textarea id="instructions" maxlength="4000" rows="9" placeholder="I'm a backend engineer. Prefer TypeScript examples. Keep answers short and skip the preamble."></textarea>
       <div class="settings-foot"><span id="instructions-count" class="muted">0 / 4000</span><button class="primary" type="submit">Save</button></div>
     </form>
+  </dialog>
+
+  <dialog id="share" class="modal">
+    <div class="modal-head"><h3>Share this chat</h3><button class="x" data-close>✕</button></div>
+    <div id="share-body" class="settings"></div>
   </dialog>
 
   <dialog id="usage" class="modal wide">

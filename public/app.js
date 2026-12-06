@@ -1,5 +1,7 @@
 // Switchboard client: no framework, no build step.
 
+import { esc, md } from './md.js';
+
 const $ = (s, el = document) => el.querySelector(s);
 const PROVIDERS = {
   anthropic: { name: 'Anthropic', color: '#d97757' }, openai: { name: 'OpenAI', color: '#10a37f' },
@@ -42,48 +44,6 @@ async function stream(path, body, onEvent, signal) {
       if (line.startsWith('data: ')) onEvent(JSON.parse(line.slice(6)));
     }
   }
-}
-
-// --- Markdown (escape first, then a safe subset) -------------------------------
-
-const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-function inline(s) {
-  return s
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>')
-    .replace(/(^|[^_\w])_([^_]+)_(?!\w)/g, '$1<em>$2</em>')
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-}
-function md(src) {
-  const out = []; const parts = src.split(/```/);
-  parts.forEach((part, idx) => {
-    if (idx % 2) {
-      const nl = part.indexOf('\n'); const code = nl >= 0 ? part.slice(nl + 1) : part;
-      out.push(`<pre><button class="copy">Copy</button><code>${esc(code.replace(/\n$/, ''))}</code></pre>`);
-      return;
-    }
-    let list = null;
-    const flush = () => { if (list) { out.push(`<${list.t}>${list.items.map((i) => `<li>${i}</li>`).join('')}</${list.t}>`); list = null; } };
-    let para = [];
-    const flushP = () => { if (para.length) { out.push(`<p>${para.join('<br>')}</p>`); para = []; } };
-    for (const raw of part.split('\n')) {
-      const line = esc(raw);
-      const h = line.match(/^(#{1,3})\s+(.*)/);
-      const ul = line.match(/^\s*[-*•]\s+(.*)/);
-      const ol = line.match(/^\s*\d+[.)]\s+(.*)/);
-      if (h) { flushP(); flush(); out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`); }
-      else if (ul || ol) {
-        flushP(); const t = ul ? 'ul' : 'ol';
-        if (list?.t !== t) { flush(); list = { t, items: [] }; }
-        list.items.push(inline((ul || ol)[1]));
-      } else if (line.startsWith('&gt; ')) { flushP(); flush(); out.push(`<blockquote>${inline(line.slice(5))}</blockquote>`); }
-      else if (!line.trim()) { flushP(); flush(); }
-      else { flush(); para.push(inline(line)); }
-    }
-    flushP(); flush();
-  });
-  return out.join('');
 }
 
 // --- Helpers -----------------------------------------------------------------
@@ -139,6 +99,7 @@ function highlight(text, q) {
 }
 
 async function loadConversations() {
+  syncShareButton();
   const q = $('#search').value.trim();
   const list = await api('/api/conversations' + (q ? `?q=${encodeURIComponent(q)}` : ''));
   if (q !== $('#search').value.trim()) return; // a newer search is on its way
@@ -418,6 +379,7 @@ function setView(v) {
   $('#chat-view').hidden = v !== 'chat'; $('#compare-view').hidden = v !== 'compare';
   $('#open-picker').style.visibility = v === 'chat' ? '' : 'hidden';
   $('#priority').style.visibility = v === 'chat' ? '' : 'hidden';
+  syncShareButton();
   $('#input').placeholder = v === 'compare' ? 'One prompt, every model you picked…' : $('#input').placeholder;
   if (v === 'compare') renderCompare(); else renderPill();
   previewRoute();
@@ -594,6 +556,35 @@ async function openUsage() {
   if (!$('#usage').open) $('#usage').showModal();
 }
 $('#open-usage').onclick = openUsage;
+
+// --- Share links -----------------------------------------------------------------
+
+function syncShareButton() { $('#open-share').hidden = !(state.view === 'chat' && state.conversationId); }
+
+async function openShare() {
+  const id = state.conversationId;
+  const { share } = await api(`/api/conversations/${id}`);
+  const body = $('#share-body');
+  const act = async (method) => {
+    try { const r = await api(`/api/conversations/${id}/share`, method === 'POST' ? {} : null, method); if (method === 'POST') navigator.clipboard?.writeText(r.url).catch(() => {}); toast(method === 'POST' ? 'Link copied' : 'Sharing turned off'); openShare(); }
+    catch (e) { toast(e.message); }
+  };
+  if (!share) {
+    body.innerHTML = `<p class="muted">Anyone with the link can read this chat, without an account. It shows the chat as it is now; later messages stay private unless you update the link. Attached images and documents are not shared, only their names.</p>
+      <div class="settings-foot"><span></span><button class="primary" data-go>Create link</button></div>`;
+    body.querySelector('[data-go]').onclick = () => act('POST');
+  } else {
+    body.innerHTML = `<div class="share-link"><input readonly><button class="primary" data-copy>Copy</button></div>
+      <p class="muted">${share.upToDate ? 'The link shows the whole chat.' : 'This chat has newer messages than the link shows.'}</p>
+      <div class="settings-foot"><button class="link danger" data-off>Stop sharing</button>${share.upToDate ? '<span></span>' : '<button class="primary" data-go>Update link</button>'}</div>`;
+    body.querySelector('input').value = share.url;
+    body.querySelector('[data-copy]').onclick = () => { navigator.clipboard.writeText(share.url); toast('Link copied'); };
+    body.querySelector('[data-off]').onclick = () => act('DELETE');
+    body.querySelector('[data-go]')?.addEventListener('click', () => act('POST'));
+  }
+  if (!$('#share').open) $('#share').showModal();
+}
+$('#open-share').onclick = openShare;
 
 let searchTimer;
 $('#search').oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadConversations, 200); };

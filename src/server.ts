@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, type DB } from './db.ts';
@@ -135,6 +136,13 @@ export function createApp(opts: AppOptions = {}) {
     (db.prepare('SELECT role, content, images, files FROM messages WHERE conversation_id = ? AND id < ? ORDER BY id').all(conversationId, beforeId) as any[])
       .map((m) => ({ role: m.role, content: m.content, images: m.images ? JSON.parse(m.images) : undefined, files: m.files ? JSON.parse(m.files) : undefined }));
 
+  const lastMessageId = (conversationId: number) =>
+    (db.prepare('SELECT MAX(id) AS id FROM messages WHERE conversation_id = ?').get(conversationId) as any).id as number | null;
+  const shareInfo = (conversationId: number) => {
+    const s = db.prepare('SELECT token, upto FROM shares WHERE conversation_id = ?').get(conversationId) as any;
+    return s ? { url: `${baseUrl}/s/${s.token}`, upToDate: s.upto >= (lastMessageId(conversationId) ?? 0) } : null;
+  };
+
   const routes: Record<string, (req: IncomingMessage, res: ServerResponse, p: string[]) => Promise<void> | void> = {
     'POST /api/auth/signup': async (req, res) => { authLimit(ip(req)); const b = await parse(req); session(res, signup(db, String(b.email ?? ''), String(b.password ?? '')), 201); },
     'POST /api/auth/login': async (req, res) => { authLimit(ip(req)); const b = await parse(req); session(res, login(db, String(b.email ?? ''), String(b.password ?? ''))); },
@@ -182,11 +190,39 @@ export function createApp(opts: AppOptions = {}) {
     'GET /api/conversations/:id': (req, res, [id]) => {
       const u = authed(req); const c = ownConversation(u, Number(id));
       const messages = db.prepare('SELECT id, role, content, images, files, model, route, input_tokens, output_tokens, credits, created FROM messages WHERE conversation_id = ? ORDER BY id').all(c.id) as any[];
-      json(res, 200, { ...c, messages: messages.map((m) => ({
+      json(res, 200, { ...c, share: shareInfo(c.id), messages: messages.map((m) => ({
         ...m, images: m.images ? JSON.parse(m.images).length : 0,
         files: m.files ? JSON.parse(m.files).map((f: any) => ({ name: f.name, pages: f.pages })) : [],
       })) });
     },
+    // Share links show the chat as it was when shared; sharing again brings it up to date.
+    'POST /api/conversations/:id/share': (req, res, [id]) => {
+      const u = authed(req); const c = ownConversation(u, Number(id));
+      const last = lastMessageId(c.id);
+      if (!last) throw new HttpError(400, 'Nothing to share yet.');
+      const token = (db.prepare('SELECT token FROM shares WHERE conversation_id = ?').get(c.id) as any)?.token ?? randomBytes(16).toString('base64url');
+      db.prepare('INSERT INTO shares (token, conversation_id, upto, created) VALUES (?, ?, ?, ?) ON CONFLICT(conversation_id) DO UPDATE SET upto = excluded.upto')
+        .run(token, c.id, last, Date.now());
+      json(res, 200, shareInfo(c.id));
+    },
+    'DELETE /api/conversations/:id/share': (req, res, [id]) => {
+      const u = authed(req); const c = ownConversation(u, Number(id));
+      db.prepare('DELETE FROM shares WHERE conversation_id = ?').run(c.id);
+      json(res, 200, { ok: true });
+    },
+    'GET /api/shared/:token': (req, res, [token]) => {
+      limit(ip(req));
+      const s = db.prepare('SELECT s.conversation_id, s.upto, s.created, c.title FROM shares s JOIN conversations c ON c.id = s.conversation_id WHERE s.token = ?').get(token) as any;
+      if (!s) throw new HttpError(404, 'This link was turned off or never existed.');
+      const rows = db.prepare('SELECT role, content, images, files, model FROM messages WHERE conversation_id = ? AND id <= ? ORDER BY id').all(s.conversation_id, s.upto) as any[];
+      json(res, 200, { title: s.title, shared: s.created, messages: rows.map((m) => {
+        const model = catalog.find((x) => x.id === m.model);
+        // Attachments show by name only; images and document text stay private.
+        return { role: m.role, content: m.content, model: m.model ? { label: model?.label ?? m.model, provider: model?.provider ?? '' } : undefined,
+          images: m.images ? JSON.parse(m.images).length : 0, files: m.files ? JSON.parse(m.files).map((f: any) => ({ name: f.name, pages: f.pages })) : [] };
+      }) }, { 'cache-control': 'no-store', 'x-robots-tag': 'noindex' });
+    },
+
     'DELETE /api/conversations/:id': (req, res, [id]) => {
       const u = authed(req); ownConversation(u, Number(id));
       db.prepare('DELETE FROM conversations WHERE id = ?').run(Number(id));
@@ -345,7 +381,7 @@ export function createApp(opts: AppOptions = {}) {
         if (!hit) throw new HttpError(404, 'Not found');
         return await hit.fn(req, res, hit.params);
       }
-      const rel = normalize(url.pathname === '/' ? 'index.html' : url.pathname.slice(1));
+      const rel = url.pathname === '/' ? 'index.html' : /^\/s\/[\w-]+$/.test(url.pathname) ? 'share.html' : normalize(url.pathname.slice(1));
       if (rel.startsWith('..')) throw new HttpError(404, 'Not found');
       const body = await readFile(join(PUBLIC, rel)).catch(() => null);
       if (!body) throw new HttpError(404, 'Not found');

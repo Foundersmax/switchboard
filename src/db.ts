@@ -34,6 +34,10 @@ export function openDb(path: string): DB {
   const ucols = (db.prepare('PRAGMA table_info(usage)').all() as any[]).map((c) => c.name);
   if (!ucols.includes('cache_read_tokens')) db.exec('ALTER TABLE usage ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0');
   if (!ucols.includes('cache_write_tokens')) db.exec('ALTER TABLE usage ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0');
+  // Read-only share links: a snapshot of a chat up to one message.
+  db.exec(`CREATE TABLE IF NOT EXISTS shares (
+    token TEXT PRIMARY KEY, conversation_id INTEGER UNIQUE NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    upto INTEGER NOT NULL, created INTEGER NOT NULL)`);
   // Added after launch: custom instructions.
   const ucols2 = (db.prepare('PRAGMA table_info(users)').all() as any[]).map((c) => c.name);
   if (!ucols2.includes('instructions')) db.exec("ALTER TABLE users ADD COLUMN instructions TEXT NOT NULL DEFAULT ''");

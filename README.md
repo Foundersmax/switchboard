@@ -22,6 +22,7 @@ It runs with no keys: providers without a key give clearly labelled demo replies
 - **Prompt caching.** Each turn reuses the earlier conversation (and attached documents) from the provider's cache where it can: on by default for Claude, automatic on OpenAI, Gemini and Grok. Cached tokens bill at the provider's cache rate, so long threads cost less, and users see the saving.
 - **Custom instructions.** Tell Switchboard once who you are and how you like answers; every model gets it, in chat and Compare.
 - **Chat search.** Search every chat by title or by anything said in it; matches are highlighted with a snippet.
+- **Share links.** A read-only link to a chat, frozen at the moment you share it; update it or turn it off any time. Attachments show by name only.
 - **One currency.** 1 credit = $0.001 of real model cost on every provider. The output cap shrinks to fit the balance, so users never overspend.
 - **Plans.** Free, Pro ($20, 15k credits) and Max ($60, 50k credits) unlock model tiers. Stripe Checkout and a signed webhook handle upgrades and cancellations.
 
@@ -47,6 +48,7 @@ Adding a model means adding a line to `models.json`. Adding a provider means wri
   - **DeepSeek** and **Mistral** IDs could not be confirmed (both are marked `note` in the file).
   - **Gemini 3.8 Flash** goes from $0.75 / $3.75 to $1.50 / $7.50 on 2027-01-01.
 - **Set `DEMO_MODE=0`** so models without keys are hidden.
+- **Set `PUBLIC_URL`** (e.g. `https://switchboard.app`) so share links point at the live site.
 - **Stripe:** create Pro and Max prices, set `STRIPE_*`, and point a webhook at `/api/billing/webhook` for `checkout.session.completed` and `customer.subscription.deleted`.
 - **Deploy:** `docker build -t switchboard .` and mount a volume at `/data`. SQLite suits a single instance; move to Postgres before scaling out.
 - **Review provider terms.** Reselling model access is allowed under some provider terms and restricted under others. Check each one.
