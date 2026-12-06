@@ -26,6 +26,7 @@ It runs with no keys: providers without a key give clearly labelled demo replies
 - **Account controls.** Change password (signs out other devices), export everything as JSON, or delete the account, which cancels any paid plan in Stripe first.
 - **Forgot password.** Emailed reset link that works once, for an hour, and signs out every other device. The reply is the same whether or not an account exists.
 - **Email verification.** New free accounts start with 200 credits; verifying the emailed link tops them up to the full 2,000, so throwaway signups can't farm free credits. A password reset also counts as verifying; paid plans are unaffected.
+- **Self-serve billing.** Subscribers open Stripe's billing portal to switch plans, update their card, get invoices or cancel; upgrades while subscribed go there too, so nobody ends up with two subscriptions. Credits reset only on a real plan change.
 - **Upgrade moments.** Below 15% of the allowance the meter turns amber with an upgrade nudge. When a request costs more than the balance, the message says when credits reset and offers one-click upgrade or the cheapest model that still fits, resent in place.
 - **Admin dashboard.** `/admin` shows monthly revenue, 30-day provider cost and margin, cost by provider and model, a 14-day trend, and the costliest users against what they pay. Visible only to `ADMIN_EMAILS`.
 - **Hardened by default.** A strict Content Security Policy (no inline scripts, no framing), referrer and permissions policies, HSTS in production, and session, reset and verification tokens stored only as SHA-256 hashes.
@@ -57,6 +58,6 @@ Adding a model means adding a line to `models.json`. Adding a provider means wri
 - **Set `PUBLIC_URL`** (e.g. `https://switchboard.app`) so share links point at the live site.
 - **Set `ADMIN_EMAILS`** (comma-separated) to the accounts that may open `/admin`.
 - **Email:** set `RESEND_API_KEY` and `EMAIL_FROM` (a sender on a domain verified in Resend) so verification and password reset emails go out. Without them, development prints the link to the server log and production refuses to pretend it sent.
-- **Stripe:** create Pro and Max prices, set `STRIPE_*`, and point a webhook at `/api/billing/webhook` for `checkout.session.completed` and `customer.subscription.deleted`.
+- **Stripe:** create Pro and Max prices, set `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_PRO` and `STRIPE_PRICE_MAX`, and point a webhook at `/api/billing/webhook` for `checkout.session.completed`, `customer.subscription.updated` and `customer.subscription.deleted`. In Stripe's customer portal settings, allow switching between the Pro and Max prices, card updates, invoices and cancellation: subscribers change plans there.
 - **Deploy:** `docker build -t switchboard .` and mount a volume at `/data`. SQLite suits a single instance; move to Postgres before scaling out.
 - **Review provider terms.** Reselling model access is allowed under some provider terms and restricted under others. Check each one.

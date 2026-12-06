@@ -6,14 +6,14 @@ import { fileURLToPath } from 'node:url';
 import { openDb, type DB } from './db.ts';
 import { loadCatalog, tierAllows } from './catalog.ts';
 import { buildRegistry, type Registry } from './providers/index.ts';
-import { createSession, endSession, login, setPlan, signup, userFromToken, type User, setInstructions, systemFor, changePassword, confirmDelete, deleteUser, createReset, useReset, createVerification, useVerification } from './auth.ts';
+import { createSession, endSession, getUser, login, setPlan, signup, userFromToken, type User, setInstructions, systemFor, changePassword, confirmDelete, deleteUser, createReset, useReset, createVerification, useVerification } from './auth.ts';
 import { mailer, type Mailer } from './mail.ts';
 import { adminStats, isAdmin } from './admin.ts';
 import { available, run, type Ctx, type GatewayEvent } from './gateway.ts';
 import { route, type Priority } from './router.ts';
 import { PLANS, allowance } from './billing.ts';
 import { cleanFiles } from './documents.ts';
-import { createCheckout, planChange, verifyWebhook, deleteCustomer } from './stripe.ts';
+import { createCheckout, createPortal, planChange, verifyWebhook, deleteCustomer } from './stripe.ts';
 import { UserError, type Image, type Model, type Msg, type Tier } from './types.ts';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
@@ -142,7 +142,7 @@ export function createApp(opts: AppOptions = {}) {
     const token = createSession(db, user.id);
     json(res, status, me(user), { 'set-cookie': `sb=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000${secure}` });
   };
-  const me = (u: User) => ({ admin: isAdmin(u.email, env.ADMIN_EMAILS) || undefined, id: u.id, email: u.email, plan: u.plan, credits: u.credits, allowance: allowance(u.plan, u.verified), verified: u.verified, periodStart: u.period_start, instructions: u.instructions });
+  const me = (u: User) => ({ admin: isAdmin(u.email, env.ADMIN_EMAILS) || undefined, id: u.id, email: u.email, plan: u.plan, credits: u.credits, allowance: allowance(u.plan, u.verified), verified: u.verified, billing: !!stripeCustomer(u.id), periodStart: u.period_start, instructions: u.instructions });
 
   const ownConversation = (u: User, id: number) => {
     const c = db.prepare('SELECT * FROM conversations WHERE id = ? AND user_id = ?').get(id, u.id) as any;
@@ -167,6 +167,9 @@ export function createApp(opts: AppOptions = {}) {
       text: `Welcome to Switchboard.\n\nVerify your email to unlock your full ${PLANS.free.credits.toLocaleString('en-US')} free credits:\n${baseUrl}/?verify=${token}\n\nThe link works for seven days. If you didn't sign up, ignore this email.`,
     }).catch((e) => console.error('Verification email failed:', e));
   };
+
+  const stripeCustomer = (userId: number) =>
+    ((db.prepare('SELECT stripe_customer FROM users WHERE id = ?').get(userId) as any)?.stripe_customer ?? null) as string | null;
 
   const routes: Record<string, (req: IncomingMessage, res: ServerResponse, p: string[]) => Promise<void> | void> = {
     'POST /api/auth/signup': async (req, res) => {
@@ -436,19 +439,34 @@ export function createApp(opts: AppOptions = {}) {
       if (!(plan in PLANS) || plan === 'free') throw new HttpError(400, 'Unknown plan');
       const priceId = env[`STRIPE_PRICE_${String(plan).toUpperCase()}`];
       if (env.STRIPE_SECRET_KEY && priceId) {
-        return json(res, 200, { url: await createCheckout({ secretKey: env.STRIPE_SECRET_KEY, priceId, userId: u.id, email: u.email, plan, baseUrl }) });
+        // Already subscribed: switch plans in the portal, never a second subscription on top of the first.
+        const customer = stripeCustomer(u.id);
+        if (customer && u.plan !== 'free') return json(res, 200, { url: await createPortal({ secretKey: env.STRIPE_SECRET_KEY, customer, returnUrl: `${baseUrl}/` }) });
+        return json(res, 200, { url: await createCheckout({ secretKey: env.STRIPE_SECRET_KEY, priceId, userId: u.id, email: u.email, plan, baseUrl, customer }) });
       }
       if (env.NODE_ENV === 'production') throw new HttpError(503, 'Billing is not configured.');
       setPlan(db, u.id, plan as Tier); // dev: instant upgrade, no payment
       json(res, 200, { url: `/?upgraded=${plan}`, dev: true });
+    },
+    'POST /api/billing/portal': async (req, res) => {
+      const u = authed(req);
+      const customer = stripeCustomer(u.id);
+      if (!env.STRIPE_SECRET_KEY || !customer) throw new HttpError(400, 'There is no billing account to manage yet.');
+      json(res, 200, { url: await createPortal({ secretKey: env.STRIPE_SECRET_KEY, customer, returnUrl: `${baseUrl}/` }) });
     },
     'POST /api/billing/webhook': async (req, res) => {
       if (!env.STRIPE_WEBHOOK_SECRET) throw new HttpError(503, 'Webhook secret not set');
       let event;
       try { event = verifyWebhook(await readBody(req), req.headers['stripe-signature'] as string, env.STRIPE_WEBHOOK_SECRET); }
       catch (e) { throw new HttpError(400, (e as Error).message); }
-      const change = planChange(event);
-      if (change?.userId) setPlan(db, change.userId, change.plan, change.customer);
+      const change = planChange(event, { pro: env.STRIPE_PRICE_PRO, max: env.STRIPE_PRICE_MAX });
+      // Stripe sends many subscription updates (card changes, cancel-at-period-end...). Only a real
+      // plan change resets credits; anything else would hand out a free refill.
+      const current = change?.userId ? getUser(db, change.userId) : undefined;
+      if (change && current) {
+        if (current.plan !== change.plan) setPlan(db, change.userId, change.plan, change.customer);
+        else if (change.customer) db.prepare('UPDATE users SET stripe_customer = ? WHERE id = ?').run(change.customer, change.userId);
+      }
       json(res, 200, { received: true });
     },
   };

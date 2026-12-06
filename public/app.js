@@ -628,7 +628,12 @@ async function openUsage() {
       <div class="price">$${p.priceUsd}<small>/month</small></div><div class="muted" style="font-size:13px">${fmt(p.credits)} credits a month</div>
       <ul>${perks[id].map((x) => `<li>${x}</li>`).join('')}</ul>
       ${u.plan !== id && id !== 'free' ? `<button class="primary" data-plan="${id}">Upgrade to ${p.name}</button>` : ''}</div>`).join('')}</div>
+    ${u.billing ? `<div class="settings-foot"><span class="muted">Change plan, update your card, download invoices or cancel, on Stripe.</span><button class="ghost-btn" id="manage-billing">Manage billing</button></div>` : ''}
     <div><h4 style="margin:0 0 6px">This period by model</h4>${rows ? `<table><tr><th>Model</th><th class="n">Requests</th><th class="n">Input tokens</th><th class="n">Cached</th><th class="n">Output tokens</th><th class="n">Credits</th></tr>${rows}</table>` : '<p class="muted">No usage yet this period.</p>'}</div>`;
+  $('#manage-billing')?.addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    try { location.href = (await api('/api/billing/portal', {})).url; } catch (err) { toast(err.message); e.target.disabled = false; }
+  });
   for (const b of document.querySelectorAll('[data-plan]')) b.onclick = async () => { b.disabled = true; if (!(await checkout(b.dataset.plan))) b.disabled = false; };
   if (!$('#usage').open) $('#usage').showModal();
 }
