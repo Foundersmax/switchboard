@@ -201,7 +201,7 @@ function renderPicker(filter = '') {
       const card = el(`<button class="card ${m.id === state.model ? 'on' : ''} ${m.allowed ? '' : 'locked'}">
         <div class="name"><span class="badge-dot" style="background:${p.color}"></span>${esc(m.label)}${m.allowed ? '' : `<span class="tier">🔒 ${m.tier}</span>`}</div>
         <div class="meta"><span>Quality${pips(m.quality)}</span><span>Speed${pips(m.speed)}</span></div>
-        <div class="meta"><span>${m.context >= 1e6 ? `${m.context / 1e6}M` : `${m.context / 1e3}K`} context</span><span>$${m.price.in} / $${m.price.out} per 1M</span>${m.vision ? '<span>Vision</span>' : ''}</div>
+        <div class="meta"><span>${m.context >= 1e6 ? `${m.context / 1e6}M` : `${m.context / 1e3}K`} context</span><span title="${m.price.long ? `Prompts over ${fmt(m.price.long.over)} tokens: $${m.price.long.in} / $${m.price.long.out}` : ''}">$${m.price.in} / $${m.price.out} per 1M${m.price.long ? '*' : ''}</span>${m.vision ? '<span>Vision</span>' : ''}</div>
         <div class="tags">${m.skills.map((s) => `<span>${SKILL_LABEL[s]}</span>`).join('')}</div></button>`);
       card.onclick = () => (m.allowed ? choose(m.id) : (toast(`${m.label} is on the ${state.plans[m.tier].name} plan.`), openUsage()));
       grid.append(card);
@@ -452,9 +452,9 @@ document.addEventListener('click', (e) => {
 async function openUsage() {
   const u = await api('/api/usage'); state.me = { ...state.me, ...u }; renderAccount();
   const perks = {
-    free: ['Haiku, Flash, GPT Astra, DeepSeek', 'Auto routing and compare', 'Image input'],
-    pro: ['Everything in Free', 'Claude Opus & Sonnet, GPT Sol, Gemini Pro, Grok, Mistral', '7.5× the credits'],
-    max: ['Everything in Pro', 'Claude Fable, the most capable model', '25× the credits for heavy use'],
+    free: ['Claude Haiku, Gemini Flash, Mistral Large, DeepSeek', 'Auto routing and compare', 'Image input'],
+    pro: ['Everything in Free', 'Claude Opus & Sonnet, GPT-6.2 Sol, Gemini Pro, Grok', '7.5× the credits'],
+    max: ['Everything in Pro', 'Claude Fable and GPT-6.2 Astra, the most capable models', '25× the credits for heavy use'],
   };
   const rows = u.byModel.map((r) => { const m = modelById(r.model); return `<tr><td><span class="badge-dot" style="display:inline-block;background:${color(m?.provider)}"></span> ${esc(m?.label ?? r.model)}</td><td class="n">${fmt(r.requests)}</td><td class="n">${fmt(r.input)}</td><td class="n">${fmt(r.output)}</td><td class="n">${fmt(r.credits)}</td></tr>`; }).join('');
   const resets = new Date(u.periodStart + 30 * 864e5).toLocaleDateString();

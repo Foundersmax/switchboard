@@ -26,14 +26,14 @@ test('end to end: sign up, chat across two providers, compare, usage', async () 
   assert.equal(first.at(-1).type, 'done');
 
   // Same thread, different provider: history goes along.
-  const second = await events(await call('/api/chat', { conversationId: convId, model: 'gemini-3.7-flash', message: 'Now explain it simply' }));
+  const second = await events(await call('/api/chat', { conversationId: convId, model: 'gemini-3.8-flash', message: 'Now explain it simply' }));
   assert.ok(second.filter((e) => e.type === 'text').map((e) => e.text).join('').includes('3 messages'));
 
   const conv = await (await call(`/api/conversations/${convId}`)).json();
   assert.equal(conv.messages.length, 4);
-  assert.equal(conv.messages[3].model, 'gemini-3.7-flash');
+  assert.equal(conv.messages[3].model, 'gemini-3.8-flash');
 
-  const cmp = await events(await call('/api/compare', { message: 'hello', models: ['claude-haiku-5-5', 'gpt-6.2-astra', 'deepseek-chat'] }));
+  const cmp = await events(await call('/api/compare', { message: 'hello', models: ['claude-haiku-5-5', 'mistral-large-latest', 'deepseek-chat'] }));
   assert.deepEqual(new Set(cmp.filter((e) => e.type === 'done').map((e) => e.lane)), new Set([0, 1, 2]));
 
   const usage = await (await call('/api/usage')).json();

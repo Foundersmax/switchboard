@@ -52,6 +52,13 @@ test('auto only routes to models on the plan', async () => {
 test('an empty balance stops requests before they reach a provider', async () => {
   const { ctx, user, db } = setup();
   db.prepare('UPDATE users SET credits = 0 WHERE id = ?').run(user.id);
-  const events = await collect(run(ctx, { user, model: 'gpt-6.2-astra', messages: msgs }));
+  const events = await collect(run(ctx, { user, model: 'gemini-3.8-flash', messages: msgs }));
   assert.equal((events.at(-1) as any).code, 'credits');
+});
+
+test('long prompts are billed at the provider\'s long-context rate', async () => {
+  const { costUsd } = await import('../src/billing.ts');
+  const grok = (await import('./helpers.ts')).catalog.find((m) => m.id === 'grok-4.7')!;
+  assert.equal(costUsd(grok, 100_000, 1_000_000), 0.2 + 6);   // standard: $2 in, $6 out
+  assert.equal(costUsd(grok, 300_000, 1_000_000), 1.2 + 12);  // whole request at $4 / $12
 });

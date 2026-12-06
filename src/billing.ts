@@ -10,8 +10,10 @@ export const PLANS: Record<Tier, { name: string; priceUsd: number; credits: numb
 
 export const PERIOD_MS = 30 * 24 * 3600 * 1000;
 
-export const costUsd = (m: Model, input: number, output: number) =>
-  (input * m.price.in + output * m.price.out) / 1_000_000;
+export function costUsd(m: Model, input: number, output: number) {
+  const rate = m.price.long && input > m.price.long.over ? m.price.long : m.price;
+  return (input * rate.in + output * rate.out) / 1_000_000;
+}
 
 export const credits = (usd: number) => Math.max(1, Math.ceil(usd * 1000));
 

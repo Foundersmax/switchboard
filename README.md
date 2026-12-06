@@ -36,7 +36,9 @@ Adding a model means adding a line to `models.json`. Adding a provider means wri
 
 ## Before launch
 
-- **Check `models.json`.** Claude IDs and prices are current. The OpenAI, Gemini, Grok, DeepSeek and Mistral IDs and prices are best-known values: confirm them on each provider's models and pricing pages, since credits are billed from these numbers.
+- **Recheck `models.json`** (credits are billed from it). Checked 2026-12-06: Claude against Anthropic's model list; OpenAI, Gemini and Grok against price trackers that agree with each other, since the providers' own pages could not be reached. Before launch, confirm on each provider's own pricing page or `/v1/models` with your key. Still open:
+  - **DeepSeek** and **Mistral** IDs could not be confirmed (both are marked `note` in the file).
+  - **Gemini 3.8 Flash** goes from $0.75 / $3.75 to $1.50 / $7.50 on 2027-01-01.
 - **Set `DEMO_MODE=0`** so models without keys are hidden.
 - **Stripe:** create Pro and Max prices, set `STRIPE_*`, and point a webhook at `/api/billing/webhook` for `checkout.session.completed` and `customer.subscription.deleted`.
 - **Deploy:** `docker build -t switchboard .` and mount a volume at `/data`. SQLite suits a single instance; move to Postgres before scaling out.

@@ -14,7 +14,10 @@ export interface Model {
   context: number;   // tokens
   vision: boolean;
   skills: Skill[];
-  price: { in: number; out: number }; // USD per 1M tokens
+  // USD per 1M tokens. Some providers charge more for the whole request once
+  // the prompt passes a size threshold: that is `long`.
+  price: { in: number; out: number; long?: { over: number; in: number; out: number } };
+  note?: string;
 }
 
 export interface Image { mediaType: string; data: string } // base64
