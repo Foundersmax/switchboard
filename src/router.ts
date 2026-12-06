@@ -1,4 +1,5 @@
 import type { Model, Msg, Skill } from './types.ts';
+import { attachmentTokens } from './documents.ts';
 
 export type Priority = 'best' | 'balanced' | 'fast';
 
@@ -15,7 +16,8 @@ const PATTERNS: [Skill, RegExp][] = [
 ];
 
 export const estimateTokens = (msgs: Msg[]) =>
-  Math.ceil(msgs.reduce((n, m) => n + m.content.length + (m.images?.length ?? 0) * 6000, 0) / 4);
+  msgs.reduce((n, m) => n + Math.ceil(m.content.length / 4) + (m.images?.length ?? 0) * 1500
+    + (m.files ?? []).reduce((t, f) => t + attachmentTokens(f), 0), 0);
 
 /** Cheap, deterministic intent detection: no extra model call, no latency. */
 export function classify(messages: Msg[]): Intent {
@@ -29,6 +31,8 @@ export function classify(messages: Msg[]): Intent {
     const hit = PATTERNS.find(([, re]) => re.test(text));
     if (hit) skill = hit[0];
     else if (text.length < 80 && messages.length <= 2) skill = 'quick';
+    // A question about an attached document is analysis, whatever its wording.
+    if (last?.files?.length && (skill === 'quick' || skill === 'writing')) skill = 'analysis';
   }
   return { skill, needsVision, tokens };
 }
@@ -64,6 +68,7 @@ export function route(models: Model[], messages: Msg[], priority: Priority = 'ba
   const intent = classify(messages);
   const ranked = rank(models, intent, priority);
   if (!ranked.length) return null;
-  const extra = intent.needsVision ? ' with images' : '';
+  const docs = messages.at(-1)?.files?.length;
+  const extra = intent.needsVision ? ' with images' : docs ? ' with documents' : '';
   return { model: ranked[0], intent, ranked, reason: `${LABEL[intent.skill]}${extra}, ${priority}` };
 }

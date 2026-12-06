@@ -91,3 +91,25 @@ test('editing an earlier message rewrites the thread from there', async () => {
   // Only your own user messages, in this thread, can be edited.
   assert.equal((await call('/api/chat', { conversationId: convId, editFrom: conv.messages[1].id, message: 'x' })).status, 400);
 });
+
+test('documents: attach a PDF, ask about it, and it stays in the thread', async () => {
+  const { makePdf } = await import('./pdf.ts');
+  cookie = '';
+  await call('/api/auth/signup', { email: 'docs@example.com', password: 'password123' });
+  const pdf = { name: 'board-deck.pdf', mediaType: 'application/pdf', data: makePdf(['ARR is 4.2 million', 'Runway is 26 months']) };
+  const first = await events(await call('/api/chat', { model: 'claude-haiku-5-5', message: 'What is our runway?', files: [pdf] }));
+  const reply = first.filter((e) => e.type === 'text').map((e) => e.text).join('');
+  assert.match(reply, /board-deck\.pdf \(2 pages\)/);
+  const convId = first[0].id;
+
+  const conv = await (await call(`/api/conversations/${convId}`)).json();
+  assert.deepEqual(conv.messages[0].files, [{ name: 'board-deck.pdf', pages: 2 }]);
+  assert.equal(JSON.stringify(conv).includes(pdf.data), false, 'file bytes are not sent back to the browser');
+
+  // A file with no text routes fine; a bad file is a clear 400.
+  const onlyFile = await events(await call('/api/chat', { model: 'auto', files: [{ name: 'todo.txt', mediaType: 'text/plain', text: 'buy milk' }] }));
+  assert.equal(onlyFile.at(-1).type, 'done');
+  const bad = await call('/api/chat', { model: 'auto', message: 'x', files: [{ name: 'a.pdf', mediaType: 'application/pdf', data: 'AAAA' }] });
+  assert.equal(bad.status, 400);
+  assert.match((await bad.json()).error, /valid PDF/);
+});

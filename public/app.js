@@ -11,7 +11,7 @@ const SKILL_LABEL = { code: 'Code', reasoning: 'Reasoning', writing: 'Writing', 
 const state = {
   me: null, models: [], plans: {}, conversations: [], conversationId: null,
   model: localStorage.sbModel || 'auto', priority: localStorage.sbPriority || 'balanced',
-  images: [], streaming: null, view: 'chat', compare: JSON.parse(localStorage.sbCompare || '[]'),
+  images: [], docs: [], streaming: null, view: 'chat', compare: JSON.parse(localStorage.sbCompare || '[]'),
 };
 
 // --- API ----------------------------------------------------------------------
@@ -161,7 +161,7 @@ async function openConversation(id) {
   state.conversationId = id; setView('chat');
   $('#messages').innerHTML = ''; $('#empty').hidden = true;
   for (const m of c.messages) {
-    if (m.role === 'user') addUser(m.content, m.images ? [`${m.images} image${m.images > 1 ? 's' : ''}`] : [], m.id);
+    if (m.role === 'user') addUser(m.content, m.images ? [`${m.images} image${m.images > 1 ? 's' : ''}`] : [], m.id, m.files);
     else {
       const ai = addAI();
       const model = modelById(m.model);
@@ -232,9 +232,9 @@ let routeTimer;
 function previewRoute() {
   clearTimeout(routeTimer);
   const hint = $('#route-hint'); const text = $('#input').value.trim();
-  if (state.view !== 'chat' || state.model !== 'auto' || !text) { hint.innerHTML = ''; return; }
+  if (state.view !== 'chat' || state.model !== 'auto' || (!text && !state.docs.length)) { hint.innerHTML = ''; return; }
   routeTimer = setTimeout(async () => {
-    const r = await api('/api/route', { message: text, priority: state.priority, hasImages: state.images.length > 0 }).catch(() => null);
+    const r = await api('/api/route', { message: text, priority: state.priority, hasImages: state.images.length > 0, docChars: state.docs.reduce((n, d) => n + (d.text?.length ?? d.size / 2), 0) }).catch(() => null);
     if (!r || $('#input').value.trim() !== text) return;
     const m = modelById(r.model);
     hint.innerHTML = `<span class="badge-dot" style="background:${color(m?.provider)}"></span>Auto → <b>${esc(r.label)}</b> · ${esc(r.reason)}`;
@@ -243,7 +243,7 @@ function previewRoute() {
 
 // --- Chat --------------------------------------------------------------------
 
-function addUser(text, imgs = [], id) {
+function addUser(text, imgs = [], id, docs = []) {
   $('#empty').hidden = true;
   const node = el('<div class="msg user"><button class="edit" title="Edit and resend">Edit</button></div>');
   if (id) node.dataset.id = id;
@@ -252,6 +252,15 @@ function addUser(text, imgs = [], id) {
   if (imgs.length) {
     const box = el('<div class="imgs"></div>');
     for (const i of imgs) box.append(i.startsWith('data:') ? Object.assign(document.createElement('img'), { src: i }) : document.createTextNode(`📎 ${i}`));
+    node.append(box);
+  }
+  if (docs.length) {
+    const box = el('<div class="docs"></div>');
+    for (const d of docs) {
+      const chip = el(`<span class="doc"><span class="doc-icon ${/\.pdf$/i.test(d.name) ? 'pdf' : ''}">${/\.pdf$/i.test(d.name) ? 'PDF' : 'TXT'}</span><span class="doc-name"></span>${d.pages ? `<span class="muted">${d.pages} p</span>` : ''}</span>`);
+      chip.querySelector('.doc-name').textContent = d.name;
+      box.append(chip);
+    }
     node.append(box);
   }
   node.append(Object.assign(document.createElement('span'), { className: 'text', textContent: text }));
@@ -333,7 +342,9 @@ async function send(text, retry, edit) {
     for (let n = edit.nextElementSibling; n; n = n.nextElementSibling) later.push(n);
     later.forEach((n) => (n.hidden = true));
     edit.dataset.before = edit.raw; edit.raw = text; edit.querySelector('.text').textContent = text;
-  } else if (!retry) { userNode = addUser(text, state.images.map((i) => i.url)); state.images = []; renderAttachments(); }
+  }
+  const files = retry || edit ? [] : takeDocs();
+  if (!retry && !edit) { userNode = addUser(text, state.images.map((i) => i.url), undefined, files); state.images = []; renderAttachments(); }
   const ai = addAI(); const body = ai.querySelector('.body');
   if (retry) { retry.retry.replaceWith(ai); }
   let ok = false;
@@ -343,7 +354,7 @@ async function send(text, retry, edit) {
   try {
     const payload = retry
       ? { conversationId: state.conversationId, model: retry.model, priority: state.priority, retry: true }
-      : { conversationId: state.conversationId, model: state.model, priority: state.priority, message: text, images, editFrom: edit ? Number(edit.dataset.id) : undefined };
+      : { conversationId: state.conversationId, model: state.model, priority: state.priority, message: text, images, files, editFrom: edit ? Number(edit.dataset.id) : undefined };
     await stream('/api/chat', payload, (ev) => {
       if (ev.type === 'conversation') { if (!state.conversationId) { state.conversationId = ev.id; loadConversations(); } }
       else if (ev.type === 'route') setWho(ai, { label: ev.label, provider: ev.provider }, ev.auto || ev.reason.startsWith('failover') ? ev.reason : '');
@@ -435,10 +446,11 @@ async function runCompare(text) {
     return { node, raw: '', first: 0, done: 0 };
   });
   const ac = new AbortController(); state.streaming = ac; setSending(true);
-  const images = state.images.map((i) => ({ mediaType: i.mediaType, data: i.data })); state.images = []; renderAttachments();
+  const images = state.images.map((i) => ({ mediaType: i.mediaType, data: i.data })); state.images = [];
+  const files = takeDocs(); renderAttachments();
   const secs = (ms) => `${(ms / 1000).toFixed(1)}s`;
   try {
-    await stream('/api/compare', { message: text, models: ids, images }, (ev) => {
+    await stream('/api/compare', { message: text, models: ids, images, files }, (ev) => {
       const lane = L[ev.lane]; const body = lane.node.querySelector('.body'); const stats = lane.node.querySelector('.stats');
       if (ev.type === 'text') {
         if (!lane.first) lane.first = performance.now() - t0;
@@ -476,17 +488,39 @@ $('#composer').onsubmit = (e) => {
   e.preventDefault();
   if (state.streaming) return stopStreaming();
   const text = input.value.trim();
-  if (!text && !state.images.length) return;
+  if (!text && !state.images.length && !state.docs.length) return;
   input.value = ''; autosize(); $('#route-hint').innerHTML = '';
   state.view === 'compare' ? runCompare(text) : send(text);
 };
 for (const b of document.querySelectorAll('.starters button')) b.onclick = () => { input.value = b.textContent; autosize(); previewRoute(); input.focus(); };
 
+const TEXT_EXT = /\.(txt|md|markdown|csv|tsv|json|ya?ml|xml|html?|css|jsx?|tsx?|py|rb|go|rs|java|kt|swift|c|cpp|h|cs|php|sql|sh|toml|ini|log)$/i;
+const TEXT_TYPE = /^(text\/[\w.+-]+|application\/(json|xml|x-yaml|yaml|javascript|typescript|x-sh|sql))$/;
+const read = (f, how) => new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = fail; r[how](f); });
+const kb = (n) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
+
 async function addFiles(files) {
-  for (const f of [...files].filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type)).slice(0, 4 - state.images.length)) {
-    if (f.size > 5 * 1024 * 1024) { toast(`${f.name} is over 5 MB.`); continue; }
-    const url = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); });
-    state.images.push({ mediaType: f.type, data: url.split(',')[1], url });
+  for (const f of files) {
+    if (/^image\/(png|jpeg|gif|webp)$/.test(f.type)) {
+      if (state.images.length >= 4) { toast('Up to 4 images per message.'); continue; }
+      if (f.size > 5e6) { toast(`${f.name} is over 5 MB.`); continue; }
+      const url = await read(f, 'readAsDataURL');
+      state.images.push({ mediaType: f.type, data: url.split(',')[1], url });
+      continue;
+    }
+    const isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+    const isText = TEXT_TYPE.test(f.type) || TEXT_EXT.test(f.name);
+    if (!isPdf && !isText) { toast(`${f.name}: attach images, PDFs or text files.`); continue; }
+    if (state.docs.length >= 4) { toast('Up to 4 files per message.'); continue; }
+    if (isPdf) {
+      if (f.size > 10e6) { toast(`${f.name} is over 10 MB.`); continue; }
+      const url = await read(f, 'readAsDataURL');
+      state.docs.push({ name: f.name, mediaType: 'application/pdf', data: url.split(',')[1], size: f.size });
+    } else {
+      if (f.size > 1e6) { toast(`${f.name} is over 1 MB.`); continue; }
+      const text = await read(f, 'readAsText');
+      state.docs.push({ name: f.name, mediaType: TEXT_TYPE.test(f.type) ? f.type : 'text/plain', text, size: f.size });
+    }
   }
   renderAttachments(); previewRoute();
 }
@@ -495,14 +529,22 @@ function renderAttachments() {
   state.images.forEach((img, i) => {
     const n = el('<div><img alt=""><button type="button">✕</button></div>');
     n.querySelector('img').src = img.url;
-    n.querySelector('button').onclick = () => { state.images.splice(i, 1); renderAttachments(); };
+    n.querySelector('button').onclick = () => { state.images.splice(i, 1); renderAttachments(); previewRoute(); };
+    box.append(n);
+  });
+  state.docs.forEach((d, i) => {
+    const n = el(`<div class="doc"><span class="doc-icon ${d.mediaType === 'application/pdf' ? 'pdf' : ''}">${d.mediaType === 'application/pdf' ? 'PDF' : 'TXT'}</span><span class="doc-name"></span><span class="muted">${kb(d.size)}</span><button type="button">✕</button></div>`);
+    n.querySelector('.doc-name').textContent = d.name;
+    n.querySelector('button').onclick = () => { state.docs.splice(i, 1); renderAttachments(); previewRoute(); };
     box.append(n);
   });
 }
-$('#file').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
-input.addEventListener('paste', (e) => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files); } });
+const takeDocs = () => { const d = state.docs.map(({ size, ...rest }) => rest); state.docs = []; return d; };
+// Copy the list first: clearing the input empties the live FileList.
+$('#file').onchange = (e) => { addFiles([...e.target.files]); e.target.value = ''; };
+input.addEventListener('paste', (e) => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles([...e.clipboardData.files]); } });
 $('.main').addEventListener('dragover', (e) => e.preventDefault());
-$('.main').addEventListener('drop', (e) => { e.preventDefault(); addFiles(e.dataTransfer.files); });
+$('.main').addEventListener('drop', (e) => { e.preventDefault(); addFiles([...e.dataTransfer.files]); });
 
 // Copy buttons on code blocks.
 document.addEventListener('click', (e) => {

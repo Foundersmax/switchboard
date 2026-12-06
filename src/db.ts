@@ -27,5 +27,8 @@ export function openDb(path: string): DB {
     CREATE INDEX IF NOT EXISTS usage_user ON usage(user_id, created);
     CREATE INDEX IF NOT EXISTS msg_conv ON messages(conversation_id, id);
   `);
+  // Added after launch: document attachments.
+  const cols = (db.prepare('PRAGMA table_info(messages)').all() as any[]).map((c) => c.name);
+  if (!cols.includes('files')) db.exec('ALTER TABLE messages ADD COLUMN files TEXT');
   return db;
 }

@@ -16,6 +16,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",
     "@google/genai": "^3.7.0",
-    "openai": "^7.71.0"
+    "openai": "^7.71.0",
+    "unpdf": "^2.2.3"
   }
 }

@@ -22,10 +22,14 @@ export interface Model {
 
 export interface Image { mediaType: string; data: string } // base64
 
+/** A document: plain text for every model, plus the PDF bytes where there is a PDF. */
+export interface Attachment { name: string; mediaType: string; text: string; data?: string; pages?: number }
+
 export interface Msg {
   role: 'user' | 'assistant';
   content: string;
   images?: Image[];
+  files?: Attachment[];
 }
 
 export interface ChatRequest {

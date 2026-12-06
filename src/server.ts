@@ -9,13 +9,14 @@ import { createSession, endSession, login, setPlan, signup, userFromToken, type 
 import { available, run, type Ctx, type GatewayEvent } from './gateway.ts';
 import { route, type Priority } from './router.ts';
 import { PLANS } from './billing.ts';
+import { cleanFiles } from './documents.ts';
 import { createCheckout, planChange, verifyWebhook } from './stripe.ts';
 import { UserError, type Image, type Model, type Msg, type Tier } from './types.ts';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
 const SYSTEM = 'You are a helpful assistant inside Switchboard, a multi-model AI workspace. Answer clearly; use Markdown where it helps.';
-const MAX_BODY = 12 * 1024 * 1024; // images ride in the body as base64
+const MAX_BODY = 48 * 1024 * 1024; // images and PDFs ride in the body as base64
 const MAX_COMPARE = 4;
 
 export interface AppOptions {
@@ -121,8 +122,8 @@ export function createApp(opts: AppOptions = {}) {
     return c;
   };
   const history = (conversationId: number, beforeId = Number.MAX_SAFE_INTEGER): Msg[] =>
-    (db.prepare('SELECT role, content, images FROM messages WHERE conversation_id = ? AND id < ? ORDER BY id').all(conversationId, beforeId) as any[])
-      .map((m) => ({ role: m.role, content: m.content, images: m.images ? JSON.parse(m.images) : undefined }));
+    (db.prepare('SELECT role, content, images, files FROM messages WHERE conversation_id = ? AND id < ? ORDER BY id').all(conversationId, beforeId) as any[])
+      .map((m) => ({ role: m.role, content: m.content, images: m.images ? JSON.parse(m.images) : undefined, files: m.files ? JSON.parse(m.files) : undefined }));
 
   const routes: Record<string, (req: IncomingMessage, res: ServerResponse, p: string[]) => Promise<void> | void> = {
     'POST /api/auth/signup': async (req, res) => { authLimit(ip(req)); const b = await parse(req); session(res, signup(db, String(b.email ?? ''), String(b.password ?? '')), 201); },
@@ -145,7 +146,8 @@ export function createApp(opts: AppOptions = {}) {
 
     'POST /api/route': async (req, res) => {
       const u = authed(req); const b = await parse(req);
-      const r = route(available(ctx, u), [{ role: 'user', content: String(b.message ?? ''), images: b.hasImages ? [{ mediaType: 'image/png', data: '' }] : undefined }], b.priority);
+      const r = route(available(ctx, u), [{ role: 'user', content: String(b.message ?? ''), images: b.hasImages ? [{ mediaType: 'image/png', data: '' }] : undefined,
+        files: Number(b.docChars) > 0 ? [{ name: '', mediaType: 'text/plain', text: 'x'.repeat(Math.min(Number(b.docChars), 4_000_000)) }] : undefined }], b.priority);
       json(res, 200, r ? { model: r.model.id, label: r.model.label, reason: r.reason, skill: r.intent.skill } : null);
     },
 
@@ -155,8 +157,11 @@ export function createApp(opts: AppOptions = {}) {
     },
     'GET /api/conversations/:id': (req, res, [id]) => {
       const u = authed(req); const c = ownConversation(u, Number(id));
-      const messages = db.prepare('SELECT id, role, content, images, model, route, input_tokens, output_tokens, credits, created FROM messages WHERE conversation_id = ? ORDER BY id').all(c.id) as any[];
-      json(res, 200, { ...c, messages: messages.map((m) => ({ ...m, images: m.images ? JSON.parse(m.images).length : 0 })) });
+      const messages = db.prepare('SELECT id, role, content, images, files, model, route, input_tokens, output_tokens, credits, created FROM messages WHERE conversation_id = ? ORDER BY id').all(c.id) as any[];
+      json(res, 200, { ...c, messages: messages.map((m) => ({
+        ...m, images: m.images ? JSON.parse(m.images).length : 0,
+        files: m.files ? JSON.parse(m.files).map((f: any) => ({ name: f.name, pages: f.pages })) : [],
+      })) });
     },
     'DELETE /api/conversations/:id': (req, res, [id]) => {
       const u = authed(req); ownConversation(u, Number(id));
@@ -171,6 +176,7 @@ export function createApp(opts: AppOptions = {}) {
       const editFrom = Number(b.editFrom) || 0; // rewrite an earlier user message; drops everything after it
       const text = String(b.message ?? '').trim();
       let images = cleanImages(b.images);
+      let files = await cleanFiles(b.files);
       const now = Date.now();
       let convId = Number(b.conversationId) || 0;
       let messages: Msg[];
@@ -185,17 +191,19 @@ export function createApp(opts: AppOptions = {}) {
       } else if (editFrom) {
         if (!convId) throw new HttpError(400, 'Nothing to edit.');
         ownConversation(u, convId);
-        const orig = db.prepare('SELECT role, images FROM messages WHERE id = ? AND conversation_id = ?').get(editFrom, convId) as any;
+        const orig = db.prepare('SELECT role, images, files FROM messages WHERE id = ? AND conversation_id = ?').get(editFrom, convId) as any;
         if (orig?.role !== 'user') throw new HttpError(400, 'Only your own messages can be edited.');
-        images ??= orig.images ? JSON.parse(orig.images) : undefined; // an edit keeps the original images
-        if (!text && !images) throw new HttpError(400, 'Say something first.');
-        messages = [...history(convId, editFrom), { role: 'user' as const, content: text, images }];
+        // An edit keeps the original attachments.
+        images ??= orig.images ? JSON.parse(orig.images) : undefined;
+        files ??= orig.files ? JSON.parse(orig.files) : undefined;
+        if (!text && !images && !files) throw new HttpError(400, 'Say something first.');
+        messages = [...history(convId, editFrom), { role: 'user' as const, content: text, images, files }];
       } else {
-        if (!text && !images) throw new HttpError(400, 'Say something first.');
+        if (!text && !images && !files) throw new HttpError(400, 'Say something first.');
         if (convId) ownConversation(u, convId);
         else convId = Number(db.prepare('INSERT INTO conversations (user_id, title, created, updated) VALUES (?, ?, ?, ?)')
-          .run(u.id, (text || 'Image').slice(0, 60), now, now).lastInsertRowid);
-        messages = [...history(convId), { role: 'user' as const, content: text, images }];
+          .run(u.id, (text || files?.[0]?.name || 'Image').slice(0, 60), now, now).lastInsertRowid);
+        messages = [...history(convId), { role: 'user' as const, content: text, images, files }];
       }
       const ac = new AbortController();
       res.on('close', () => ac.abort());
@@ -214,14 +222,14 @@ export function createApp(opts: AppOptions = {}) {
             if (replaces) db.prepare('DELETE FROM messages WHERE id = ?').run(replaces);
             else {
               if (editFrom) db.prepare('DELETE FROM messages WHERE conversation_id = ? AND id >= ?').run(convId, editFrom);
-              userMessageId = Number(db.prepare('INSERT INTO messages (conversation_id, role, content, images, created) VALUES (?, ?, ?, ?, ?)')
-                .run(convId, 'user', text, images ? JSON.stringify(images) : null, now).lastInsertRowid);
+              userMessageId = Number(db.prepare('INSERT INTO messages (conversation_id, role, content, images, files, created) VALUES (?, ?, ?, ?, ?, ?)')
+                .run(convId, 'user', text, images ? JSON.stringify(images) : null, files ? JSON.stringify(files) : null, now).lastInsertRowid);
             }
             const assistantMessageId = Number(db.prepare('INSERT INTO messages (conversation_id, role, content, model, route, input_tokens, output_tokens, credits, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
               .run(convId, 'assistant', ev.text, ev.model, routeInfo?.type === 'route' ? routeInfo.reason : null, ev.input, ev.output, ev.credits, Date.now()).lastInsertRowid);
             db.prepare('UPDATE conversations SET updated = ? WHERE id = ?').run(Date.now(), convId);
             // Editing the opening message renames the chat to match.
-            if (editFrom && !history(convId, editFrom).length) db.prepare('UPDATE conversations SET title = ? WHERE id = ?').run((text || 'Image').slice(0, 60), convId);
+            if (editFrom && !history(convId, editFrom).length) db.prepare('UPDATE conversations SET title = ? WHERE id = ?').run((text || files?.[0]?.name || 'Image').slice(0, 60), convId);
             db.exec('COMMIT');
             finished = true;
             const { text: _t, ...rest } = ev;
@@ -241,10 +249,11 @@ export function createApp(opts: AppOptions = {}) {
       const models: string[] = Array.isArray(b.models) ? [...new Set(b.models.map(String))].slice(0, MAX_COMPARE) : [];
       if (!text || models.length < 2) throw new HttpError(400, 'Pick at least two models and write a prompt.');
       const images = cleanImages(b.images);
+      const files = await cleanFiles(b.files);
       const ac = new AbortController();
       res.on('close', () => ac.abort());
       const send = sse(res);
-      const streams = models.map((model) => run(ctx, { user: u, model, messages: [{ role: 'user', content: text, images }], signal: ac.signal }));
+      const streams = models.map((model) => run(ctx, { user: u, model, messages: [{ role: 'user', content: text, images, files }], signal: ac.signal }));
       for await (const [lane, ev] of merge(streams)) {
         if (ev.type === 'done') { const { text: _t, ...rest } = ev; send({ lane, ...rest }); }
         else send({ lane, ...ev });

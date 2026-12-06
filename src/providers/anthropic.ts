@@ -20,6 +20,10 @@ export function anthropicProvider(apiKey: string): Provider {
         messages: req.messages.map((m) => ({
           role: m.role,
           content: [
+            // Claude reads PDFs natively (text and page images); text files go in as text documents.
+            ...(m.files ?? []).map((f) => f.data
+              ? { type: 'document', title: f.name, source: { type: 'base64', media_type: 'application/pdf', data: f.data } }
+              : { type: 'document', title: f.name, source: { type: 'text', media_type: 'text/plain', data: f.text || ' ' } }),
             ...(m.images ?? []).map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.mediaType, data: i.data } })),
             { type: 'text', text: m.content || ' ' },
           ],

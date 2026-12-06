@@ -1,5 +1,6 @@
 import { GoogleGenAI, ApiError } from '@google/genai';
 import { ProviderError, type ChatRequest, type Provider, type StreamEvent } from '../types.ts';
+import { asText } from '../documents.ts';
 
 export function googleProvider(apiKey: string): Provider {
   const ai = new GoogleGenAI({ apiKey });
@@ -14,6 +15,8 @@ export function googleProvider(apiKey: string): Provider {
       const contents = req.messages.map((m) => ({
         role: m.role === 'assistant' ? 'model' : 'user',
         parts: [
+          // Gemini reads PDFs natively; text files go in as text.
+          ...(m.files ?? []).map((f) => (f.data ? { inlineData: { mimeType: 'application/pdf', data: f.data } } : { text: asText(f) })),
           ...(m.images ?? []).map((i) => ({ inlineData: { mimeType: i.mediaType, data: i.data } })),
           { text: m.content },
         ],

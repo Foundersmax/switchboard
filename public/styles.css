@@ -224,3 +224,13 @@ td.n, th.n { text-align: right; }
 .ghost-btn { padding: 5px 12px; border-radius: 8px; border: 1px solid var(--line-2); font-size: 13px; }
 .primary.small { padding: 5px 14px; font-size: 13px; border-radius: 8px; }
 @media (hover: none) { .msg.user .edit { opacity: 1; position: static; display: block; margin-left: auto; } }
+
+/* Document attachments */
+.attachments .doc, .msg.user .doc { display: inline-flex; align-items: center; gap: 8px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; font-size: 13px; max-width: 260px; }
+.attachments .doc { height: 54px; position: relative; padding-right: 22px; }
+.attachments .doc button { position: absolute; top: -6px; right: -6px; }
+.doc-icon { font: 600 10px var(--mono); color: #fff; background: #4a4a57; border-radius: 5px; padding: 3px 5px; flex: none; }
+.doc-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg.user .docs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; white-space: normal; }
+.msg.user .doc { background: #262630; }
+.doc-icon.pdf { background: #b4413a; }

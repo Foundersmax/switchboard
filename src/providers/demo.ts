@@ -8,9 +8,12 @@ export function demoProvider(id: string): Provider {
   return {
     id,
     async *stream(req: ChatRequest): AsyncIterable<StreamEvent> {
-      const last = req.messages.at(-1)?.content ?? '';
+      const lastMsg = req.messages.at(-1);
+      const last = lastMsg?.content ?? '';
+      const docs = (lastMsg?.files ?? []).map((f) => `${f.name}${f.pages ? ` (${f.pages} page${f.pages > 1 ? 's' : ''})` : ''}: "${f.text.replace(/\s+/g, ' ').slice(0, 60)}"`);
       const reply = `**Demo reply from ${req.model.label}.** Add your ${NAMES[id] ?? id} API key to get real answers.\n\n` +
         `You asked: "${last.slice(0, 140)}${last.length > 140 ? '…' : ''}"\n\n` +
+        (docs.length ? `Attached: ${docs.join('; ')}\n\n` : '') +
         `This thread has ${req.messages.length} ${req.messages.length === 1 ? 'message' : 'messages'}. Switch models at any turn; the whole history goes with you.`;
       for (const word of reply.split(/(?<=\s)/)) {
         if (req.signal?.aborted) return;

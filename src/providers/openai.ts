@@ -1,5 +1,6 @@
 import OpenAI from 'openai';
 import { ProviderError, type ChatRequest, type Provider, type StreamEvent } from '../types.ts';
+import { asText } from '../documents.ts';
 
 // OpenAI's Chat Completions shape. xAI (Grok), DeepSeek and Mistral serve the
 // same API, so one adapter covers all of them with a different base URL.
@@ -15,13 +16,21 @@ export function openaiCompatibleProvider(id: string, apiKey: string, baseURL?: s
     async *stream(req: ChatRequest): AsyncIterable<StreamEvent> {
       const messages: any[] = [];
       if (req.system) messages.push({ role: 'system', content: req.system });
+      // OpenAI takes PDFs as files; the compatible providers get each document's text.
+      const nativePdf = id === 'openai';
       for (const m of req.messages) {
-        messages.push(m.images?.length && m.role === 'user'
+        const files = m.files ?? [];
+        const pdfParts = nativePdf ? files.filter((f) => f.data) : [];
+        const textDocs = files.filter((f) => !pdfParts.includes(f)).map(asText);
+        const text = [...textDocs, m.content].filter(Boolean).join('\n\n');
+        const rich = m.role === 'user' && (m.images?.length || pdfParts.length);
+        messages.push(rich
           ? { role: 'user', content: [
-              ...m.images.map((i) => ({ type: 'image_url', image_url: { url: `data:${i.mediaType};base64,${i.data}` } })),
-              { type: 'text', text: m.content },
+              ...pdfParts.map((f) => ({ type: 'file', file: { filename: f.name, file_data: `data:application/pdf;base64,${f.data}` } })),
+              ...(m.images ?? []).map((i) => ({ type: 'image_url', image_url: { url: `data:${i.mediaType};base64,${i.data}` } })),
+              { type: 'text', text },
             ] }
-          : { role: m.role, content: m.content });
+          : { role: m.role, content: text });
       }
       try {
         const stream = await client.chat.completions.create({
