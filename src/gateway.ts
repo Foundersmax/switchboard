@@ -4,11 +4,11 @@
 import type { DB } from './db.ts';
 import type { User } from './auth.ts';
 import type { Registry } from './providers/index.ts';
-import type { Model, Msg } from './types.ts';
+import type { Model, Msg, Usage } from './types.ts';
 import { ProviderError } from './types.ts';
 import { tierAllows } from './catalog.ts';
 import { classify, estimateTokens, rank, route, type Priority } from './router.ts';
-import { costUsd, credits, maxCredits } from './billing.ts';
+import { usageCost, credits, maxCredits } from './billing.ts';
 
 export interface Ctx { db: DB; catalog: Model[]; registry: Registry; system?: string; maxTokens?: number }
 
@@ -18,7 +18,7 @@ export type GatewayEvent =
   | { type: 'route'; model: string; label: string; provider: string; auto: boolean; reason: string }
   | { type: 'failover'; from: string; to: string; error: string }
   | { type: 'text'; text: string }
-  | { type: 'done'; model: string; text: string; input: number; output: number; credits: number; balance: number }
+  | ({ type: 'done'; model: string; text: string; credits: number; balance: number } & Required<Usage>)
   | { type: 'error'; code: 'upgrade' | 'credits' | 'unavailable' | 'provider'; message: string };
 
 const MAX_ATTEMPTS = 3;
@@ -64,12 +64,12 @@ export async function* run(ctx: Ctx, turn: Turn): AsyncGenerator<GatewayEvent> {
 
     yield { type: 'route', model: model.id, label: model.label, provider: model.provider, auto: plan.auto, reason: why };
     let text = '';
-    let usage = { input: 0, output: 0 };
+    let usage: Usage = { input: 0, output: 0 };
     try {
       const provider = ctx.registry.get(model.provider)!;
       for await (const ev of provider.stream({ model, system: ctx.system, messages: turn.messages, maxTokens, signal: turn.signal })) {
         if (ev.type === 'text') { text += ev.text; yield ev; }
-        else usage = { input: ev.input, output: ev.output };
+        else { const { type: _t, ...u } = ev; usage = u; }
       }
     } catch (e) {
       const err = e instanceof ProviderError ? e : new ProviderError(String((e as Error)?.message ?? e));
@@ -82,13 +82,14 @@ export async function* run(ctx: Ctx, turn: Turn): AsyncGenerator<GatewayEvent> {
       }
       if (!text) return yield { type: 'error', code: 'provider', message: `${model.label} failed: ${err.message}` };
     }
-    if (!usage.input && !usage.output) usage = { input: inputTokens, output: Math.ceil(text.length / 4) };
-    const usd = costUsd(model, usage.input, usage.output);
+    if (!usage.input && !usage.output && !usage.cacheRead) usage = { input: inputTokens, output: Math.ceil(text.length / 4) };
+    const u = { input: usage.input, output: usage.output, cacheRead: usage.cacheRead ?? 0, cacheWrite: usage.cacheWrite ?? 0 };
+    const usd = usageCost(model, u);
     const spent = credits(usd);
     ctx.db.prepare('UPDATE users SET credits = MAX(0, credits - ?) WHERE id = ?').run(spent, turn.user.id);
-    ctx.db.prepare('INSERT INTO usage (user_id, model, provider, input_tokens, output_tokens, cost_usd, credits, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(turn.user.id, model.id, model.provider, usage.input, usage.output, usd, spent, Date.now());
-    return yield { type: 'done', model: model.id, text, ...usage, credits: spent, balance: balance() };
+    ctx.db.prepare('INSERT INTO usage (user_id, model, provider, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, credits, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(turn.user.id, model.id, model.provider, u.input, u.output, u.cacheRead, u.cacheWrite, usd, spent, Date.now());
+    return yield { type: 'done', model: model.id, text, ...u, credits: spent, balance: balance() };
   }
   yield { type: 'error', code: 'unavailable', message: 'Every candidate model was unavailable.' };
 }

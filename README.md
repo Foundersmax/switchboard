@@ -19,6 +19,7 @@ It runs with no keys: providers without a key give clearly labelled demo replies
 - **Failover.** If a provider rate-limits or goes down before the first token, the request moves to the next-best model and the user sees why.
 - **Documents.** Attach PDFs and text or code files. Claude, Gemini and GPT read PDFs natively (layout, tables, charts); other models get the extracted text, so any model can answer about any document.
 - **Compare.** One prompt, up to four models, streamed in parallel with time to first token, total time and cost per model.
+- **Prompt caching.** Each turn reuses the earlier conversation (and attached documents) from the provider's cache where it can: on by default for Claude, automatic on OpenAI, Gemini and Grok. Cached tokens bill at the provider's cache rate, so long threads cost less, and users see the saving.
 - **One currency.** 1 credit = $0.001 of real model cost on every provider. The output cap shrinks to fit the balance, so users never overspend.
 - **Plans.** Free, Pro ($20, 15k credits) and Max ($60, 50k credits) unlock model tiers. Stripe Checkout and a signed webhook handle upgrades and cancellations.
 

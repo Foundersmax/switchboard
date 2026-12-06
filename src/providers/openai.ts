@@ -1,5 +1,13 @@
 import OpenAI from 'openai';
-import { ProviderError, type ChatRequest, type Provider, type StreamEvent } from '../types.ts';
+import { ProviderError, type ChatRequest, type Provider, type StreamEvent, type Usage } from '../types.ts';
+
+/** prompt_tokens includes cached tokens. OpenAI and xAI report them in
+ *  prompt_tokens_details.cached_tokens; DeepSeek as prompt_cache_hit_tokens. */
+export function openaiUsage(u: any): Usage {
+  const prompt = u?.prompt_tokens ?? 0;
+  const cached = Math.min(prompt, u?.prompt_tokens_details?.cached_tokens ?? u?.prompt_cache_hit_tokens ?? 0);
+  return { input: prompt - cached, output: u?.completion_tokens ?? 0, cacheRead: cached };
+}
 import { asText } from '../documents.ts';
 
 // OpenAI's Chat Completions shape. xAI (Grok), DeepSeek and Mistral serve the
@@ -44,7 +52,7 @@ export function openaiCompatibleProvider(id: string, apiKey: string, baseURL?: s
         for await (const chunk of stream) {
           const text = chunk.choices?.[0]?.delta?.content;
           if (text) yield { type: 'text', text };
-          if (chunk.usage) yield { type: 'usage', input: chunk.usage.prompt_tokens ?? 0, output: chunk.usage.completion_tokens ?? 0 };
+          if (chunk.usage) yield { type: 'usage', ...openaiUsage(chunk.usage) };
         }
       } catch (e) {
         if (e instanceof OpenAI.APIError) throw new ProviderError(e.message, e.status);

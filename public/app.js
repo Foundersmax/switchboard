@@ -364,7 +364,8 @@ async function send(text, retry, edit) {
         ok = true;
         if (ev.userMessageId && userNode) userNode.dataset.id = ev.userMessageId;
         if (edit) loadConversations();
-        ai.querySelector('.cost').textContent = `${plural(ev.credits, 'credit')} · ${plural(ev.input + ev.output, 'token')}`;
+        const total = ev.input + ev.cacheRead + ev.cacheWrite + ev.output;
+        ai.querySelector('.cost').textContent = `${plural(ev.credits, 'credit')} · ${plural(total, 'token')}${ev.cacheRead ? ` · ${fmt(ev.cacheRead)} cached` : ''}`;
         state.me.credits = ev.balance; renderAccount();
       } else if (ev.type === 'error') {
         body.innerHTML = '';
@@ -561,18 +562,18 @@ async function openUsage() {
     pro: ['Everything in Free', 'Claude Opus & Sonnet, GPT-6.2 Sol, Gemini Pro, Grok', '7.5× the credits'],
     max: ['Everything in Pro', 'Claude Fable and GPT-6.2 Astra, the most capable models', '25× the credits for heavy use'],
   };
-  const rows = u.byModel.map((r) => { const m = modelById(r.model); return `<tr><td><span class="badge-dot" style="display:inline-block;background:${color(m?.provider)}"></span> ${esc(m?.label ?? r.model)}</td><td class="n">${fmt(r.requests)}</td><td class="n">${fmt(r.input)}</td><td class="n">${fmt(r.output)}</td><td class="n">${fmt(r.credits)}</td></tr>`; }).join('');
+  const rows = u.byModel.map((r) => { const m = modelById(r.model); return `<tr><td><span class="badge-dot" style="display:inline-block;background:${color(m?.provider)}"></span> ${esc(m?.label ?? r.model)}</td><td class="n">${fmt(r.requests)}</td><td class="n">${fmt(r.input + r.cacheWrites)}</td><td class="n">${fmt(r.cached)}</td><td class="n">${fmt(r.output)}</td><td class="n">${fmt(r.credits)}</td></tr>`; }).join('');
   const resets = new Date(u.periodStart + 30 * 864e5).toLocaleDateString();
   $('#usage-body').innerHTML = `
     <div><div class="meter-top"><span>${fmt(u.credits)} of ${fmt(u.allowance)} credits left</span><span class="muted">Resets ${resets}</span></div>
       <div class="bar"><i style="width:${Math.min(100, (u.credits / u.allowance) * 100)}%"></i></div>
-      <p class="muted" style="font-size:13px;margin:8px 0 0">One credit is $0.001 of model cost, the same rate on every provider. A short answer costs a credit or two; a long Opus essay, a hundred or so.</p></div>
+      <p class="muted" style="font-size:13px;margin:8px 0 0">One credit is $0.001 of model cost, the same rate on every provider. A short answer costs a credit or two; a long Opus essay, a hundred or so.${u.cacheSavedCredits ? ` <b>Prompt caching saved you about ${plural(u.cacheSavedCredits, 'credit')} this period.</b>` : ''}</p></div>
     <div class="plans">${Object.entries(state.plans).map(([id, p]) => `
       <div class="plan ${u.plan === id ? 'current' : ''}"><h4>${p.name}${u.plan === id ? '<span class="trophy">current</span>' : ''}</h4>
       <div class="price">$${p.priceUsd}<small>/month</small></div><div class="muted" style="font-size:13px">${fmt(p.credits)} credits a month</div>
       <ul>${perks[id].map((x) => `<li>${x}</li>`).join('')}</ul>
       ${u.plan !== id && id !== 'free' ? `<button class="primary" data-plan="${id}">Upgrade to ${p.name}</button>` : ''}</div>`).join('')}</div>
-    <div><h4 style="margin:0 0 6px">This period by model</h4>${rows ? `<table><tr><th>Model</th><th class="n">Requests</th><th class="n">Input tokens</th><th class="n">Output tokens</th><th class="n">Credits</th></tr>${rows}</table>` : '<p class="muted">No usage yet this period.</p>'}</div>`;
+    <div><h4 style="margin:0 0 6px">This period by model</h4>${rows ? `<table><tr><th>Model</th><th class="n">Requests</th><th class="n">Input tokens</th><th class="n">Cached</th><th class="n">Output tokens</th><th class="n">Credits</th></tr>${rows}</table>` : '<p class="muted">No usage yet this period.</p>'}</div>`;
   for (const b of document.querySelectorAll('[data-plan]')) b.onclick = async () => {
     b.disabled = true;
     try { const r = await api('/api/billing/checkout', { plan: b.dataset.plan }); location.href = r.url; }

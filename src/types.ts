@@ -16,9 +16,13 @@ export interface Model {
   skills: Skill[];
   // USD per 1M tokens. Some providers charge more for the whole request once
   // the prompt passes a size threshold: that is `long`.
-  price: { in: number; out: number; long?: { over: number; in: number; out: number } };
+  // `cacheRead` / `cacheWrite`: rates for prompt tokens served from / written to the
+  // provider's cache. Left out where unknown, those tokens bill at the full input rate.
+  price: Rates & { long?: Rates & { over: number } };
   note?: string;
 }
+
+export interface Rates { in: number; out: number; cacheRead?: number; cacheWrite?: number }
 
 export interface Image { mediaType: string; data: string } // base64
 
@@ -42,7 +46,10 @@ export interface ChatRequest {
 
 export type StreamEvent =
   | { type: 'text'; text: string }
-  | { type: 'usage'; input: number; output: number };
+  | ({ type: 'usage' } & Usage);
+
+/** Token counts for one request. `input` is the uncached part of the prompt only. */
+export interface Usage { input: number; output: number; cacheRead?: number; cacheWrite?: number }
 
 export interface Provider {
   id: string;

@@ -263,9 +263,16 @@ export function createApp(opts: AppOptions = {}) {
 
     'GET /api/usage': (req, res) => {
       const u = authed(req);
-      const byModel = db.prepare(`SELECT model, COUNT(*) AS requests, SUM(input_tokens) AS input, SUM(output_tokens) AS output, SUM(credits) AS credits
-        FROM usage WHERE user_id = ? AND created >= ? GROUP BY model ORDER BY credits DESC`).all(u.id, u.period_start);
-      json(res, 200, { ...me(u), byModel });
+      const byModel = db.prepare(`SELECT model, COUNT(*) AS requests, SUM(input_tokens) AS input, SUM(output_tokens) AS output,
+        SUM(cache_read_tokens) AS cached, SUM(cache_write_tokens) AS cacheWrites, SUM(credits) AS credits
+        FROM usage WHERE user_id = ? AND created >= ? GROUP BY model ORDER BY credits DESC`).all(u.id, u.period_start) as any[];
+      // What caching saved versus paying full input price for every cached token (standard rates).
+      const savedUsd = byModel.reduce((sum, r) => {
+        const p = catalog.find((m) => m.id === r.model)?.price;
+        if (!p) return sum;
+        return sum + (r.cached * (p.in - (p.cacheRead ?? p.in)) - r.cacheWrites * ((p.cacheWrite ?? p.in) - p.in)) / 1_000_000;
+      }, 0);
+      json(res, 200, { ...me(u), byModel, cacheSavedCredits: Math.max(0, Math.round(savedUsd * 1000)) });
     },
 
     'POST /api/billing/checkout': async (req, res) => {

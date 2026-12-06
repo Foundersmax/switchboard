@@ -20,8 +20,10 @@ export function demoProvider(id: string): Provider {
         await new Promise((r) => setTimeout(r, 8));
         yield { type: 'text', text: word };
       }
-      const chars = req.messages.reduce((n, m) => n + m.content.length, 0);
-      yield { type: 'usage', input: Math.ceil(chars / 4), output: Math.ceil(reply.length / 4) };
+      // Like a warm prompt cache: earlier turns are read from cache, the newest isn't.
+      const tokens = (m: { content: string }) => Math.ceil(m.content.length / 4);
+      const earlier = req.messages.slice(0, -1).reduce((n, m) => n + tokens(m), 0);
+      yield { type: 'usage', input: tokens(req.messages.at(-1) ?? { content: '' }), output: Math.ceil(reply.length / 4), cacheRead: earlier };
     },
   };
 }

@@ -1,5 +1,12 @@
 import { GoogleGenAI, ApiError } from '@google/genai';
-import { ProviderError, type ChatRequest, type Provider, type StreamEvent } from '../types.ts';
+import { ProviderError, type ChatRequest, type Provider, type StreamEvent, type Usage } from '../types.ts';
+
+/** promptTokenCount includes implicitly cached tokens (cachedContentTokenCount). */
+export function geminiUsage(m: any): Usage {
+  const prompt = m?.promptTokenCount ?? 0;
+  const cached = Math.min(prompt, m?.cachedContentTokenCount ?? 0);
+  return { input: prompt - cached, output: (m?.candidatesTokenCount ?? 0) + (m?.thoughtsTokenCount ?? 0), cacheRead: cached };
+}
 import { asText } from '../documents.ts';
 
 export function googleProvider(apiKey: string): Provider {
@@ -27,15 +34,12 @@ export function googleProvider(apiKey: string): Provider {
           contents,
           config: { systemInstruction: req.system, maxOutputTokens: req.maxTokens, abortSignal: req.signal },
         });
-        let input = 0, output = 0;
+        let meta: any;
         for await (const chunk of stream) {
           if (chunk.text) yield { type: 'text', text: chunk.text };
-          if (chunk.usageMetadata) {
-            input = chunk.usageMetadata.promptTokenCount ?? input;
-            output = chunk.usageMetadata.candidatesTokenCount ?? output;
-          }
+          if (chunk.usageMetadata) meta = chunk.usageMetadata;
         }
-        yield { type: 'usage', input, output };
+        yield { type: 'usage', ...geminiUsage(meta) };
       } catch (e) {
         if (e instanceof ApiError) throw new ProviderError(e.message, e.status);
         throw e;

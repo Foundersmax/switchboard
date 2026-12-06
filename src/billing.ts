@@ -1,4 +1,4 @@
-import type { Model, Tier } from './types.ts';
+import type { Model, Tier, Usage } from './types.ts';
 
 // One subscription, one currency. A credit is $0.001 of provider cost, so
 // credits map straight to what every request actually costs us.
@@ -10,10 +10,17 @@ export const PLANS: Record<Tier, { name: string; priceUsd: number; credits: numb
 
 export const PERIOD_MS = 30 * 24 * 3600 * 1000;
 
-export function costUsd(m: Model, input: number, output: number) {
-  const rate = m.price.long && input > m.price.long.over ? m.price.long : m.price;
-  return (input * rate.in + output * rate.out) / 1_000_000;
+export function costUsd(m: Model, input: number, output: number, cacheRead = 0, cacheWrite = 0) {
+  const prompt = input + cacheRead + cacheWrite;
+  const r = m.price.long && prompt > m.price.long.over ? m.price.long : m.price;
+  // A long-context tier without its own cache rates scales the standard ones.
+  const scale = r.in / m.price.in;
+  const read = r.cacheRead ?? (m.price.cacheRead ?? m.price.in) * scale;
+  const write = r.cacheWrite ?? (m.price.cacheWrite ?? m.price.in) * scale;
+  return (input * r.in + cacheRead * read + cacheWrite * write + output * r.out) / 1_000_000;
 }
+
+export const usageCost = (m: Model, u: Usage) => costUsd(m, u.input, u.output, u.cacheRead, u.cacheWrite);
 
 export const credits = (usd: number) => Math.max(1, Math.ceil(usd * 1000));
 
