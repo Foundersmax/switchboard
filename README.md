@@ -21,6 +21,7 @@ It runs with no keys: providers without a key give clearly labelled demo replies
 - **Compare.** One prompt, up to four models, streamed in parallel with time to first token, total time and cost per model.
 - **Prompt caching.** Each turn reuses the earlier conversation (and attached documents) from the provider's cache where it can: on by default for Claude, automatic on OpenAI, Gemini and Grok. Cached tokens bill at the provider's cache rate, so long threads cost less, and users see the saving.
 - **Custom instructions.** Tell Switchboard once who you are and how you like answers; every model gets it, in chat and Compare.
+- **Chat search.** Search every chat by title or by anything said in it; matches are highlighted with a snippet.
 - **One currency.** 1 credit = $0.001 of real model cost on every provider. The output cap shrinks to fit the balance, so users never overspend.
 - **Plans.** Free, Pro ($20, 15k credits) and Max ($60, 50k credits) unlock model tiers. Stripe Checkout and a signed webhook handle upgrades and cancellations.
 

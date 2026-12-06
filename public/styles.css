@@ -241,3 +241,9 @@ td.n, th.n { text-align: right; }
 .settings textarea:focus { border-color: var(--line-2); }
 .settings-foot { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
 .settings-foot .primary { padding: 8px 18px; }
+
+.search { margin-top: 10px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 9px; padding: 7px 11px; font-size: 13px; outline: none; }
+.search:focus { border-color: var(--line-2); }
+.conv-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.conv small { color: var(--muted); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.conv mark { background: #8b7cf64d; color: inherit; border-radius: 3px; padding: 0 1px; }

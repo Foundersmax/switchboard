@@ -35,6 +35,16 @@ const json = (res: ServerResponse, status: number, body: unknown, headers: Recor
   res.end(JSON.stringify(body));
 };
 
+/** About 120 characters of text around the first match of q, on one line. */
+export function snippet(text: string, q: string): string {
+  const flat = text.replace(/\s+/g, ' ');
+  const at = flat.toLowerCase().indexOf(q.toLowerCase());
+  if (at < 0) return flat.slice(0, 120);
+  const start = Math.max(0, at - 40);
+  const end = Math.min(flat.length, at + q.length + 80);
+  return (start ? '…' : '') + flat.slice(start, end) + (end < flat.length ? '…' : '');
+}
+
 async function readBody(req: IncomingMessage): Promise<string> {
   let size = 0; const chunks: Buffer[] = [];
   for await (const c of req) {
@@ -157,7 +167,17 @@ export function createApp(opts: AppOptions = {}) {
 
     'GET /api/conversations': (req, res) => {
       const u = authed(req);
-      json(res, 200, db.prepare('SELECT id, title, updated FROM conversations WHERE user_id = ? ORDER BY updated DESC LIMIT 200').all(u.id));
+      const q = (new URL(req.url ?? '/', 'http://x').searchParams.get('q') ?? '').trim().slice(0, 200);
+      if (!q) return json(res, 200, db.prepare('SELECT id, title, updated FROM conversations WHERE user_id = ? ORDER BY updated DESC LIMIT 200').all(u.id));
+      // Title or any message, newest first; a snippet shows where the match is when the title doesn't.
+      const like = `%${q.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
+      const rows = db.prepare(`SELECT c.id, c.title, c.updated,
+          (SELECT content FROM messages m WHERE m.conversation_id = c.id AND m.content LIKE ?1 ESCAPE '\\' ORDER BY m.id LIMIT 1) AS hit
+        FROM conversations c WHERE c.user_id = ?2 AND (c.title LIKE ?1 ESCAPE '\\' OR EXISTS
+          (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.content LIKE ?1 ESCAPE '\\'))
+        ORDER BY c.updated DESC LIMIT 50`).all(like, u.id) as any[];
+      const inTitle = (t: string) => t.toLowerCase().includes(q.toLowerCase());
+      json(res, 200, rows.map(({ hit, ...c }) => ({ ...c, snippet: hit && !inTitle(c.title) ? snippet(hit, q) : undefined })));
     },
     'GET /api/conversations/:id': (req, res, [id]) => {
       const u = authed(req); const c = ownConversation(u, Number(id));

@@ -129,13 +129,25 @@ function renderAccount() {
   $('#email').textContent = me.email;
 }
 
+/** Text with each case-insensitive match of q wrapped in <mark>, safely escaped. */
+function highlight(text, q) {
+  if (!q) return esc(text);
+  const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+  let out = '', last = 0;
+  for (const m of text.matchAll(re)) { out += esc(text.slice(last, m.index)) + `<mark>${esc(m[0])}</mark>`; last = m.index + m[0].length; }
+  return out + esc(text.slice(last));
+}
+
 async function loadConversations() {
-  state.conversations = await api('/api/conversations');
+  const q = $('#search').value.trim();
+  const list = await api('/api/conversations' + (q ? `?q=${encodeURIComponent(q)}` : ''));
+  if (q !== $('#search').value.trim()) return; // a newer search is on its way
+  state.conversations = list;
   const nav = $('#conversations'); nav.innerHTML = '';
-  if (state.conversations.length) nav.append(el('<div class="label">Recent</div>'));
+  if (q) nav.append(el(`<div class="label">${list.length ? `${fmt(list.length)} ${list.length === 1 ? 'match' : 'matches'}` : 'No chats match'}</div>`));
+  else if (list.length) nav.append(el('<div class="label">Recent</div>'));
   for (const c of state.conversations) {
-    const row = el(`<div class="conv ${c.id === state.conversationId ? 'on' : ''}"><span></span><button class="del" title="Delete">✕</button></div>`);
-    row.querySelector('span').textContent = c.title;
+    const row = el(`<div class="conv ${c.id === state.conversationId ? 'on' : ''}"><div class="conv-text"><span>${highlight(c.title, q)}</span>${c.snippet ? `<small>${highlight(c.snippet, q)}</small>` : ''}</div><button class="del" title="Delete">✕</button></div>`);
     row.onclick = () => openConversation(c.id);
     row.querySelector('.del').onclick = async (e) => {
       e.stopPropagation();
@@ -582,6 +594,10 @@ async function openUsage() {
   if (!$('#usage').open) $('#usage').showModal();
 }
 $('#open-usage').onclick = openUsage;
+
+let searchTimer;
+$('#search').oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadConversations, 200); };
+$('#search').onkeydown = (e) => { if (e.key === 'Escape' && e.target.value) { e.stopPropagation(); e.target.value = ''; loadConversations(); } };
 
 // --- Custom instructions ---------------------------------------------------------
 
