@@ -167,16 +167,27 @@ export function createApp(opts: AppOptions = {}) {
     'POST /api/chat': async (req, res) => {
       const u = authed(req); limit(u.id);
       const b = await parse(req);
+      const retry = b.retry === true; // re-answer the last message, replacing the previous answer
       const text = String(b.message ?? '').trim();
       const images = cleanImages(b.images);
-      if (!text && !images) throw new HttpError(400, 'Say something first.');
       const now = Date.now();
       let convId = Number(b.conversationId) || 0;
-      if (convId) ownConversation(u, convId);
-      else convId = Number(db.prepare('INSERT INTO conversations (user_id, title, created, updated) VALUES (?, ?, ?, ?)')
-        .run(u.id, (text || 'Image').slice(0, 60), now, now).lastInsertRowid);
-
-      const messages = [...history(convId), { role: 'user' as const, content: text, images }];
+      let messages: Msg[];
+      let replaces: number | undefined;
+      if (retry) {
+        if (!convId) throw new HttpError(400, 'Nothing to retry.');
+        ownConversation(u, convId);
+        const last = db.prepare('SELECT id, role FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT 1').get(convId) as any;
+        if (last?.role !== 'assistant') throw new HttpError(400, 'Nothing to retry.');
+        replaces = last.id;
+        messages = history(convId).slice(0, -1);
+      } else {
+        if (!text && !images) throw new HttpError(400, 'Say something first.');
+        if (convId) ownConversation(u, convId);
+        else convId = Number(db.prepare('INSERT INTO conversations (user_id, title, created, updated) VALUES (?, ?, ?, ?)')
+          .run(u.id, (text || 'Image').slice(0, 60), now, now).lastInsertRowid);
+        messages = [...history(convId), { role: 'user' as const, content: text, images }];
+      }
       const ac = new AbortController();
       res.on('close', () => ac.abort());
       const send = sse(res);
@@ -187,8 +198,9 @@ export function createApp(opts: AppOptions = {}) {
       for await (const ev of run(ctx, { user: u, model: String(b.model ?? 'auto'), priority: b.priority as Priority, messages, signal: ac.signal })) {
         if (ev.type === 'route') routeInfo = ev;
         if (ev.type === 'done') {
-          // Save the exchange only once it succeeds, so a failed turn can simply be retried.
-          db.prepare('INSERT INTO messages (conversation_id, role, content, images, created) VALUES (?, ?, ?, ?, ?)')
+          // Save only once it succeeds, so a failed turn can simply be sent again.
+          if (replaces) db.prepare('DELETE FROM messages WHERE id = ?').run(replaces);
+          else db.prepare('INSERT INTO messages (conversation_id, role, content, images, created) VALUES (?, ?, ?, ?, ?)')
             .run(convId, 'user', text, images ? JSON.stringify(images) : null, now);
           db.prepare('INSERT INTO messages (conversation_id, role, content, model, route, input_tokens, output_tokens, credits, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
             .run(convId, 'assistant', ev.text, ev.model, routeInfo?.type === 'route' ? routeInfo.reason : null, ev.input, ev.output, ev.credits, Date.now());

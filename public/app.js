@@ -258,16 +258,27 @@ function addUser(text, imgs = []) {
 function addAI() {
   const node = el(`<div class="msg ai"><div class="who"><span class="badge-dot"></span><b>Routing…</b><span class="why"></span><span class="cost"></span></div>
     <div class="notices"></div><div class="body"><span class="thinking"><i></i><i></i><i></i></span></div>
-    <div class="actions"><button data-a="copy">Copy</button><button data-a="retry">Ask another model</button></div></div>`);
+    <div class="actions"><button data-a="copy">Copy</button><button data-a="retry">Retry with… ▾</button></div></div>`);
   node.querySelector('[data-a=copy]').onclick = () => { navigator.clipboard.writeText(node.raw || ''); toast('Copied'); };
-  node.querySelector('[data-a=retry]').onclick = () => {
-    const users = [...document.querySelectorAll('.msg.user')];
-    $('#input').value = users.at(-1)?.lastChild?.textContent || '';
-    openPicker();
-    toast('Pick a model, then send to get its take in this thread.');
-  };
+  node.querySelector('[data-a=retry]').onclick = (e) => retryMenu(e.currentTarget, node);
   $('#messages').append(node);
   return node;
+}
+
+// Small menu of models to re-answer the latest message with.
+function retryMenu(anchor, node) {
+  document.querySelector('.menu-pop')?.remove();
+  if (state.streaming) return;
+  if (node !== [...document.querySelectorAll('.msg.ai')].at(-1)) return toast('Only the latest answer can be retried.');
+  const pop = el('<div class="menu-pop"></div>');
+  const opts = [{ id: 'auto', label: 'Auto', provider: '' }, ...state.models.filter((m) => m.allowed && m.enabled)];
+  for (const m of opts) {
+    const b = el(`<button><span class="badge-dot" style="background:${m.provider ? color(m.provider) : 'conic-gradient(#d97757 0 25%, #10a37f 0 50%, #4285f4 0 75%, #e8e8e8 0)'}"></span>${esc(m.label)}</button>`);
+    b.onclick = () => { pop.remove(); send('', { retry: node, model: m.id }); };
+    pop.append(b);
+  }
+  anchor.after(pop);
+  setTimeout(() => document.addEventListener('click', () => pop.remove(), { once: true }));
 }
 
 function setWho(node, model, why, credits) {
@@ -288,17 +299,19 @@ function setSending(on) {
   const b = $('#send'); b.classList.toggle('stop', on); b.textContent = on ? '■' : '↑'; b.setAttribute('aria-label', on ? 'Stop' : 'Send');
 }
 
-async function send(text) {
-  const images = state.images.map((i) => ({ mediaType: i.mediaType, data: i.data }));
-  const previews = state.images.map((i) => i.url);
-  addUser(text, previews);
-  state.images = []; renderAttachments();
+async function send(text, retry) {
+  const images = retry ? [] : state.images.map((i) => ({ mediaType: i.mediaType, data: i.data }));
+  if (!retry) { addUser(text, state.images.map((i) => i.url)); state.images = []; renderAttachments(); }
   const ai = addAI(); const body = ai.querySelector('.body');
+  if (retry) { retry.retry.replaceWith(ai); }
   let raw = ''; let frame = 0;
   const paint = () => { frame = 0; body.innerHTML = md(raw); body.classList.add('cursor'); scrollDown(); };
   const ac = new AbortController(); state.streaming = ac; setSending(true);
   try {
-    await stream('/api/chat', { conversationId: state.conversationId, model: state.model, priority: state.priority, message: text, images }, (ev) => {
+    const payload = retry
+      ? { conversationId: state.conversationId, model: retry.model, priority: state.priority, retry: true }
+      : { conversationId: state.conversationId, model: state.model, priority: state.priority, message: text, images };
+    await stream('/api/chat', payload, (ev) => {
       if (ev.type === 'conversation') { if (!state.conversationId) { state.conversationId = ev.id; loadConversations(); } }
       else if (ev.type === 'route') setWho(ai, { label: ev.label, provider: ev.provider }, ev.auto || ev.reason.startsWith('failover') ? ev.reason : '');
       else if (ev.type === 'failover') notice(ai, `${esc(ev.from)} is unavailable right now, so ${esc(ev.to)} picked this up.`);
@@ -316,6 +329,11 @@ async function send(text) {
   } catch (err) {
     if (err.name !== 'AbortError') { body.innerHTML = ''; notice(ai, esc(err.message), true); }
   } finally {
+    if (retry && !raw) { // nothing new arrived: keep the old answer and say why
+      const why = ai.querySelector('.notice')?.firstChild?.textContent;
+      ai.replaceWith(retry.retry);
+      if (why) toast(why);
+    }
     cancelAnimationFrame(frame);
     if (raw) body.innerHTML = md(raw);
     else if (body.querySelector('.thinking')) body.innerHTML = '';

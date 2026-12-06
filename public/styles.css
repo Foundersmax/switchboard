@@ -203,3 +203,10 @@ td.n, th.n { text-align: right; }
   .starters, .plans { grid-template-columns: 1fr; }
   .segmented button { padding: 4px 8px; }
 }
+
+/* Retry menu */
+.actions { position: relative; }
+.menu-pop { position: absolute; bottom: calc(100% + 6px); left: 60px; z-index: 10; background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px; padding: 6px; display: grid; min-width: 200px; max-height: 320px; overflow-y: auto; box-shadow: 0 12px 40px #000a; }
+.menu-pop button { display: flex; align-items: center; gap: 8px; text-align: left; padding: 7px 10px; border-radius: 8px; font-size: 13px; color: var(--text); border: 0; }
+.menu-pop button:hover { background: #22222a; }
+.msg.ai:last-child .actions, .actions:has(.menu-pop) { opacity: 1; }

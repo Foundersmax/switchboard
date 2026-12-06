@@ -5,6 +5,11 @@ export function googleProvider(apiKey: string): Provider {
   const ai = new GoogleGenAI({ apiKey });
   return {
     id: 'google',
+    async listModels() {
+      const ids: string[] = [];
+      for await (const m of await ai.models.list()) if (m.name) ids.push(m.name.replace(/^models\//, ''));
+      return ids;
+    },
     async *stream(req: ChatRequest): AsyncIterable<StreamEvent> {
       const contents = req.messages.map((m) => ({
         role: m.role === 'assistant' ? 'model' : 'user',

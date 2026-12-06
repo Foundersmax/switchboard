@@ -43,6 +43,8 @@ export type StreamEvent =
 export interface Provider {
   id: string;
   stream(req: ChatRequest): AsyncIterable<StreamEvent>;
+  /** Model IDs this API key can use, straight from the provider. */
+  listModels?(): Promise<string[]>;
 }
 
 /** Errors worth retrying on another model: rate limits, overload, outages. */

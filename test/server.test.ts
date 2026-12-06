@@ -36,8 +36,17 @@ test('end to end: sign up, chat across two providers, compare, usage', async () 
   const cmp = await events(await call('/api/compare', { message: 'hello', models: ['claude-haiku-5-5', 'mistral-large-latest', 'deepseek-chat'] }));
   assert.deepEqual(new Set(cmp.filter((e) => e.type === 'done').map((e) => e.lane)), new Set([0, 1, 2]));
 
+  // Retry the latest answer on another model: it replaces the old answer.
+  const retried = await events(await call('/api/chat', { conversationId: convId, model: 'claude-haiku-5-5', retry: true }));
+  assert.equal(retried.at(-1).type, 'done');
+  const after = await (await call(`/api/conversations/${convId}`)).json();
+  assert.equal(after.messages.length, 4);
+  assert.equal(after.messages[3].model, 'claude-haiku-5-5');
+  assert.equal(after.messages[2].content, 'Now explain it simply');
+  assert.equal((await call('/api/chat', { model: 'auto', retry: true })).status, 400);
+
   const usage = await (await call('/api/usage')).json();
-  assert.equal(usage.byModel.reduce((n: number, r: any) => n + r.requests, 0), 5);
+  assert.equal(usage.byModel.reduce((n: number, r: any) => n + r.requests, 0), 6);
   assert.ok(usage.credits < usage.allowance);
 
   // Dev checkout upgrades instantly and unlocks Opus.

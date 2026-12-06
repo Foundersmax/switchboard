@@ -7,6 +7,11 @@ export function openaiCompatibleProvider(id: string, apiKey: string, baseURL?: s
   const client = new OpenAI({ apiKey, baseURL });
   return {
     id,
+    async listModels() {
+      const ids: string[] = [];
+      for await (const m of client.models.list()) ids.push(m.id);
+      return ids;
+    },
     async *stream(req: ChatRequest): AsyncIterable<StreamEvent> {
       const messages: any[] = [];
       if (req.system) messages.push({ role: 'system', content: req.system });

@@ -8,6 +8,11 @@ export function anthropicProvider(apiKey: string): Provider {
   const client = new Anthropic({ apiKey });
   return {
     id: 'anthropic',
+    async listModels() {
+      const ids: string[] = [];
+      for await (const m of client.models.list()) ids.push(m.id);
+      return ids;
+    },
     async *stream(req: ChatRequest): AsyncIterable<StreamEvent> {
       const params: Record<string, unknown> = {
         model: req.model.id,

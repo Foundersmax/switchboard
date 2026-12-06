@@ -10,6 +10,7 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning src/server.ts",
     "dev": "node --env-file-if-exists=.env --watch --disable-warning=ExperimentalWarning src/server.ts",
+    "check-models": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning src/check-models.ts",
     "test": "node --disable-warning=ExperimentalWarning --test test/*.test.ts"
   },
   "dependencies": {
