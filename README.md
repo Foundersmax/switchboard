@@ -30,6 +30,7 @@ src/server.ts      HTTP + SSE API, auth, rate limits, static files
 src/gateway.ts     Route → check plan and credits → stream → fail over → meter
 src/router.ts      Intent classifier and model scoring
 src/providers/     One adapter per API: Anthropic, OpenAI-compatible (OpenAI, xAI, DeepSeek, Mistral), Gemini, demo
+src/documents.ts   PDF text extraction and attachment checks
 src/billing.ts     Plans and credit maths;  src/stripe.ts  Checkout and webhook verification
 src/db.ts          SQLite (node:sqlite): users, sessions, conversations, messages, usage ledger
 models.json        The model catalog: IDs, tiers, skills, quality, speed, prices
