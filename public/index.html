@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Switchboard: every AI model, one subscription</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23111'/><circle cx='10' cy='16' r='3' fill='%23d97757'/><circle cx='16' cy='10' r='3' fill='%2310a37f'/><circle cx='22' cy='16' r='3' fill='%234285f4'/><circle cx='16' cy='22' r='3' fill='%23eee'/></svg>">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <!-- Sign in -->
+  <section id="auth" class="auth" hidden>
+    <div class="auth-card">
+      <div class="brand big"><span class="logo"></span>Switchboard</div>
+      <h1>Every frontier model.<br>One subscription.</h1>
+      <p class="muted">Claude, GPT, Gemini, Grok and more. Switch on any message, let Auto pick the best one, or race them side by side.</p>
+      <form id="auth-form">
+        <input name="email" type="email" placeholder="Email" autocomplete="email" required>
+        <input name="password" type="password" placeholder="Password (8+ characters)" autocomplete="current-password" minlength="8" required>
+        <button class="primary" type="submit" id="auth-submit">Create account</button>
+        <p class="error" id="auth-error"></p>
+      </form>
+      <button class="link" id="auth-toggle">Already have an account? Sign in</button>
+      <div class="provider-strip">
+        <span style="--c:#d97757">Claude</span><span style="--c:#10a37f">GPT</span><span style="--c:#4285f4">Gemini</span><span style="--c:#e8e8e8">Grok</span><span style="--c:#4d6bfe">DeepSeek</span><span style="--c:#fa520f">Mistral</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- App -->
+  <div id="app" class="app" hidden>
+    <aside class="sidebar">
+      <div class="brand"><span class="logo"></span>Switchboard</div>
+      <button class="new" id="new-chat"><span>＋</span> New chat <kbd>⌘J</kbd></button>
+      <button class="ghost" id="open-compare"><span>⇆</span> Compare models</button>
+      <nav id="conversations" class="conversations"></nav>
+      <div class="account">
+        <button class="meter" id="open-usage" title="Usage and plans">
+          <div class="meter-top"><span id="plan-name">Free</span><span id="credit-text">0 credits</span></div>
+          <div class="bar"><i id="credit-bar"></i></div>
+        </button>
+        <div class="account-row"><span id="email" class="muted"></span><button class="link" id="logout">Sign out</button></div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <button class="menu" id="menu" aria-label="Menu">☰</button>
+        <button class="model-pill" id="open-picker"><span class="dot" id="pill-dot"></span><span id="pill-label">Auto</span><span class="chev">▾</span><kbd>⌘K</kbd></button>
+        <div class="segmented" id="priority" title="What Auto optimises for">
+          <button data-p="best">Best</button><button data-p="balanced" class="on">Balanced</button><button data-p="fast">Fast</button>
+        </div>
+        <span class="demo-tag" id="demo-tag" hidden title="Some providers have no API key yet; they answer with demo replies.">Demo mode</span>
+      </header>
+
+      <!-- Chat view -->
+      <section id="chat-view" class="view">
+        <div id="messages" class="messages"></div>
+        <div id="empty" class="empty">
+          <h2>What do you want to work on?</h2>
+          <p class="muted">Auto routes every message to the model that fits it. Pick one yourself any time; the conversation follows.</p>
+          <div class="starters">
+            <button>Refactor this function to be async and add error handling</button>
+            <button>Explain the trade-offs between Postgres and DynamoDB for a startup</button>
+            <button>Write a launch tweet for an app that unifies every AI model</button>
+            <button>What's 17% of 2,340, step by step?</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Compare view -->
+      <section id="compare-view" class="view" hidden>
+        <div class="compare-head">
+          <div><h2>Compare</h2><p class="muted">Send one prompt to up to four models and watch them race.</p></div>
+          <div id="compare-models" class="chips"></div>
+        </div>
+        <div id="lanes" class="lanes"></div>
+      </section>
+
+      <form id="composer" class="composer">
+        <div id="attachments" class="attachments"></div>
+        <div class="route-hint" id="route-hint"></div>
+        <div class="composer-box">
+          <label class="attach" title="Attach images"><input type="file" id="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>⊕</label>
+          <textarea id="input" rows="1" placeholder="Message any model…  (Shift+Enter for a new line)"></textarea>
+          <button type="submit" class="send" id="send" aria-label="Send">↑</button>
+        </div>
+      </form>
+    </main>
+  </div>
+
+  <!-- Model picker -->
+  <dialog id="picker" class="modal wide">
+    <div class="modal-head"><h3>Choose a model</h3><input id="picker-search" placeholder="Search models…"><button class="x" data-close>✕</button></div>
+    <div id="picker-body" class="picker-body"></div>
+  </dialog>
+
+  <!-- Usage & plans -->
+  <dialog id="usage" class="modal wide">
+    <div class="modal-head"><h3>Usage &amp; plans</h3><button class="x" data-close>✕</button></div>
+    <div id="usage-body"></div>
+  </dialog>
+
+  <div id="toast" class="toast" hidden></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,64 @@
+import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import type { DB } from './db.ts';
+import { UserError } from './types.ts';
+import { PLANS, PERIOD_MS } from './billing.ts';
+import type { Tier } from './types.ts';
+
+export interface User { id: number; email: string; plan: Tier; credits: number; period_start: number }
+
+const hash = (pw: string, salt = randomBytes(16).toString('hex')) =>
+  `${salt}:${scryptSync(pw, salt, 32).toString('hex')}`;
+
+const verify = (pw: string, stored: string) => {
+  const [salt, h] = stored.split(':');
+  return timingSafeEqual(Buffer.from(h, 'hex'), scryptSync(pw, salt, 32));
+};
+
+export function signup(db: DB, email: string, password: string): User {
+  email = email.trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new UserError('Enter a valid email.');
+  if (password.length < 8) throw new UserError('Password must be at least 8 characters.');
+  if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) throw new UserError('That email already has an account.');
+  const now = Date.now();
+  const { lastInsertRowid } = db.prepare(
+    'INSERT INTO users (email, pass, plan, credits, period_start, created) VALUES (?, ?, ?, ?, ?, ?)',
+  ).run(email, hash(password), 'free', PLANS.free.credits, now, now);
+  return getUser(db, Number(lastInsertRowid))!;
+}
+
+export function login(db: DB, email: string, password: string): User {
+  const row = db.prepare('SELECT id, pass FROM users WHERE email = ?').get(email.trim().toLowerCase()) as any;
+  if (!row || !verify(password, row.pass)) throw new UserError('Wrong email or password.');
+  return getUser(db, row.id)!;
+}
+
+export function createSession(db: DB, userId: number): string {
+  const token = randomBytes(32).toString('base64url');
+  db.prepare('INSERT INTO sessions (token, user_id, expires) VALUES (?, ?, ?)').run(token, userId, Date.now() + PERIOD_MS);
+  return token;
+}
+
+export const endSession = (db: DB, token: string) => db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+
+/** Loads the user and rolls their credit allowance over when a period ends. */
+export function getUser(db: DB, id: number): User | undefined {
+  const u = db.prepare('SELECT id, email, plan, credits, period_start FROM users WHERE id = ?').get(id) as User | undefined;
+  if (u && Date.now() - u.period_start > PERIOD_MS) {
+    u.credits = PLANS[u.plan].credits;
+    u.period_start = Date.now();
+    db.prepare('UPDATE users SET credits = ?, period_start = ? WHERE id = ?').run(u.credits, u.period_start, id);
+  }
+  return u;
+}
+
+export function userFromToken(db: DB, token: string | undefined): User | undefined {
+  if (!token) return;
+  const s = db.prepare('SELECT user_id FROM sessions WHERE token = ? AND expires > ?').get(token, Date.now()) as any;
+  return s ? getUser(db, s.user_id) : undefined;
+}
+
+export function setPlan(db: DB, userId: number, plan: Tier, customer?: string) {
+  // A new plan starts a fresh period with its full allowance.
+  db.prepare('UPDATE users SET plan = ?, credits = ?, period_start = ?, stripe_customer = COALESCE(?, stripe_customer) WHERE id = ?')
+    .run(plan, PLANS[plan].credits, Date.now(), customer ?? null, userId);
+}

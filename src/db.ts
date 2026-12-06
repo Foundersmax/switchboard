@@ -1,0 +1,31 @@
+import { DatabaseSync } from 'node:sqlite';
+
+export type DB = DatabaseSync;
+
+export function openDb(path: string): DB {
+  const db = new DatabaseSync(path);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL, pass TEXT NOT NULL,
+      plan TEXT NOT NULL DEFAULT 'free', credits INTEGER NOT NULL, period_start INTEGER NOT NULL,
+      stripe_customer TEXT, created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS sessions (
+      token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS conversations (
+      id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      title TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS messages (
+      id INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+      role TEXT NOT NULL, content TEXT NOT NULL, images TEXT, model TEXT, route TEXT,
+      input_tokens INTEGER, output_tokens INTEGER, credits INTEGER, created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS usage (
+      id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      model TEXT NOT NULL, provider TEXT NOT NULL, input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL,
+      cost_usd REAL NOT NULL, credits INTEGER NOT NULL, created INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS usage_user ON usage(user_id, created);
+    CREATE INDEX IF NOT EXISTS msg_conv ON messages(conversation_id, id);
+  `);
+  return db;
+}

@@ -1,0 +1,507 @@
+// Switchboard client: no framework, no build step.
+
+const $ = (s, el = document) => el.querySelector(s);
+const PROVIDERS = {
+  anthropic: { name: 'Anthropic', color: '#d97757' }, openai: { name: 'OpenAI', color: '#10a37f' },
+  google: { name: 'Google', color: '#4285f4' }, xai: { name: 'xAI', color: '#e8e8e8' },
+  deepseek: { name: 'DeepSeek', color: '#4d6bfe' }, mistral: { name: 'Mistral', color: '#fa520f' },
+};
+const SKILL_LABEL = { code: 'Code', reasoning: 'Reasoning', writing: 'Writing', analysis: 'Analysis', long: 'Long context', quick: 'Fast answers', creative: 'Creative', research: 'Research' };
+
+const state = {
+  me: null, models: [], plans: {}, conversations: [], conversationId: null,
+  model: localStorage.sbModel || 'auto', priority: localStorage.sbPriority || 'balanced',
+  images: [], streaming: null, view: 'chat', compare: JSON.parse(localStorage.sbCompare || '[]'),
+};
+
+// --- API ----------------------------------------------------------------------
+
+async function api(path, body, method) {
+  const res = await fetch(path, {
+    method: method ?? (body ? 'POST' : 'GET'),
+    headers: body ? { 'content-type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), { status: res.status });
+  return data;
+}
+
+/** POST and read a server-sent event stream. */
+async function stream(path, body, onEvent, signal) {
+  const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal });
+  if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error || res.statusText); }
+  const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      const line = buf.slice(0, i); buf = buf.slice(i + 2);
+      if (line.startsWith('data: ')) onEvent(JSON.parse(line.slice(6)));
+    }
+  }
+}
+
+// --- Markdown (escape first, then a safe subset) -------------------------------
+
+const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function inline(s) {
+  return s
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>')
+    .replace(/(^|[^_\w])_([^_]+)_(?!\w)/g, '$1<em>$2</em>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+}
+function md(src) {
+  const out = []; const parts = src.split(/```/);
+  parts.forEach((part, idx) => {
+    if (idx % 2) {
+      const nl = part.indexOf('\n'); const code = nl >= 0 ? part.slice(nl + 1) : part;
+      out.push(`<pre><button class="copy">Copy</button><code>${esc(code.replace(/\n$/, ''))}</code></pre>`);
+      return;
+    }
+    let list = null;
+    const flush = () => { if (list) { out.push(`<${list.t}>${list.items.map((i) => `<li>${i}</li>`).join('')}</${list.t}>`); list = null; } };
+    let para = [];
+    const flushP = () => { if (para.length) { out.push(`<p>${para.join('<br>')}</p>`); para = []; } };
+    for (const raw of part.split('\n')) {
+      const line = esc(raw);
+      const h = line.match(/^(#{1,3})\s+(.*)/);
+      const ul = line.match(/^\s*[-*•]\s+(.*)/);
+      const ol = line.match(/^\s*\d+[.)]\s+(.*)/);
+      if (h) { flushP(); flush(); out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`); }
+      else if (ul || ol) {
+        flushP(); const t = ul ? 'ul' : 'ol';
+        if (list?.t !== t) { flush(); list = { t, items: [] }; }
+        list.items.push(inline((ul || ol)[1]));
+      } else if (line.startsWith('&gt; ')) { flushP(); flush(); out.push(`<blockquote>${inline(line.slice(5))}</blockquote>`); }
+      else if (!line.trim()) { flushP(); flush(); }
+      else { flush(); para.push(inline(line)); }
+    }
+    flushP(); flush();
+  });
+  return out.join('');
+}
+
+// --- Helpers -----------------------------------------------------------------
+
+const modelById = (id) => state.models.find((m) => m.id === id);
+const color = (provider) => PROVIDERS[provider]?.color ?? '#888';
+const fmt = (n) => Number(n || 0).toLocaleString();
+const plural = (n, word) => `${fmt(n)} ${word}${n === 1 ? '' : 's'}`;
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 3200);
+}
+function el(html) { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; }
+const pips = (n) => `<span class="pips">${[1, 2, 3, 4, 5].map((i) => `<i class="${i <= n ? 'f' : ''}"></i>`).join('')}</span>`;
+
+// --- Auth ----------------------------------------------------------------------
+
+let signingUp = true;
+$('#auth-toggle').onclick = () => {
+  signingUp = !signingUp;
+  $('#auth-submit').textContent = signingUp ? 'Create account' : 'Sign in';
+  $('#auth-toggle').textContent = signingUp ? 'Already have an account? Sign in' : 'New here? Create an account';
+  $('#auth-error').textContent = '';
+};
+$('#auth-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target); $('#auth-submit').disabled = true;
+  try {
+    state.me = await api(signingUp ? '/api/auth/signup' : '/api/auth/login', { email: f.get('email'), password: f.get('password') });
+    await boot();
+  } catch (err) { $('#auth-error').textContent = err.message; }
+  finally { $('#auth-submit').disabled = false; }
+};
+$('#logout').onclick = async () => { await api('/api/auth/logout', {}); location.reload(); };
+
+// --- Account + sidebar ----------------------------------------------------------
+
+function renderAccount() {
+  const { me, plans } = state;
+  $('#plan-name').textContent = `${plans[me.plan]?.name ?? me.plan} plan`;
+  $('#credit-text').textContent = plural(me.credits, 'credit');
+  $('#credit-bar').style.width = `${Math.min(100, (me.credits / me.allowance) * 100)}%`;
+  $('#email').textContent = me.email;
+}
+
+async function loadConversations() {
+  state.conversations = await api('/api/conversations');
+  const nav = $('#conversations'); nav.innerHTML = '';
+  if (state.conversations.length) nav.append(el('<div class="label">Recent</div>'));
+  for (const c of state.conversations) {
+    const row = el(`<div class="conv ${c.id === state.conversationId ? 'on' : ''}"><span></span><button class="del" title="Delete">✕</button></div>`);
+    row.querySelector('span').textContent = c.title;
+    row.onclick = () => openConversation(c.id);
+    row.querySelector('.del').onclick = async (e) => {
+      e.stopPropagation();
+      await api(`/api/conversations/${c.id}`, null, 'DELETE');
+      if (state.conversationId === c.id) newChat();
+      loadConversations();
+    };
+    nav.append(row);
+  }
+}
+
+function newChat() {
+  stopStreaming();
+  state.conversationId = null;
+  $('#messages').innerHTML = ''; $('#empty').hidden = false;
+  setView('chat'); loadConversations(); $('#input').focus();
+  $('#app').classList.remove('nav-open');
+}
+
+async function openConversation(id) {
+  stopStreaming();
+  const c = await api(`/api/conversations/${id}`);
+  state.conversationId = id; setView('chat');
+  $('#messages').innerHTML = ''; $('#empty').hidden = true;
+  for (const m of c.messages) {
+    if (m.role === 'user') addUser(m.content, m.images ? [`${m.images} image${m.images > 1 ? 's' : ''}`] : []);
+    else {
+      const ai = addAI();
+      const model = modelById(m.model);
+      setWho(ai, model ?? { label: m.model, provider: '' }, m.route, m.credits);
+      ai.querySelector('.body').innerHTML = md(m.content); ai.raw = m.content;
+    }
+  }
+  scrollDown(true); loadConversations();
+  $('#app').classList.remove('nav-open');
+}
+
+// --- Model picker ---------------------------------------------------------------
+
+function renderPill() {
+  const m = modelById(state.model);
+  $('#pill-label').textContent = m ? m.label : 'Auto';
+  $('#pill-dot').style.background = m ? color(m.provider) : '';
+  $('#priority').style.display = m ? 'none' : '';
+  $('#input').placeholder = m ? `Message ${m.label}…` : 'Message any model. Auto picks the best fit…';
+}
+
+function renderPicker(filter = '') {
+  const body = $('#picker-body'); body.innerHTML = '';
+  const q = filter.toLowerCase();
+  const auto = el(`<div class="grid"><button class="card auto-card ${state.model === 'auto' ? 'on' : ''}">
+    <div class="name"><span class="dot"></span>Auto <span class="tier">recommended</span></div>
+    <div class="muted" style="font-size:13px">Reads each message and sends it to the best model for the job on your plan, with automatic failover if a provider is down.</div></button></div>`);
+  auto.querySelector('button').onclick = () => choose('auto');
+  if (!q || 'auto'.includes(q)) body.append(auto);
+  for (const [pid, p] of Object.entries(PROVIDERS)) {
+    const list = state.models.filter((m) => m.provider === pid && m.enabled && (!q || `${m.label} ${m.id} ${p.name}`.toLowerCase().includes(q)));
+    if (!list.length) continue;
+    const live = list[0].live;
+    body.append(el(`<div class="group-title"><span class="badge-dot" style="background:${p.color}"></span>${p.name}<span class="live ${live ? 'on' : ''}">${live ? 'live' : 'demo'}</span></div>`));
+    const grid = el('<div class="grid"></div>');
+    for (const m of list) {
+      const card = el(`<button class="card ${m.id === state.model ? 'on' : ''} ${m.allowed ? '' : 'locked'}">
+        <div class="name"><span class="badge-dot" style="background:${p.color}"></span>${esc(m.label)}${m.allowed ? '' : `<span class="tier">🔒 ${m.tier}</span>`}</div>
+        <div class="meta"><span>Quality${pips(m.quality)}</span><span>Speed${pips(m.speed)}</span></div>
+        <div class="meta"><span>${m.context >= 1e6 ? `${m.context / 1e6}M` : `${m.context / 1e3}K`} context</span><span>$${m.price.in} / $${m.price.out} per 1M</span>${m.vision ? '<span>Vision</span>' : ''}</div>
+        <div class="tags">${m.skills.map((s) => `<span>${SKILL_LABEL[s]}</span>`).join('')}</div></button>`);
+      card.onclick = () => (m.allowed ? choose(m.id) : (toast(`${m.label} is on the ${state.plans[m.tier].name} plan.`), openUsage()));
+      grid.append(card);
+    }
+    body.append(grid);
+  }
+}
+
+function choose(id) {
+  state.model = id; localStorage.sbModel = id;
+  renderPill(); $('#picker').close(); previewRoute(); $('#input').focus();
+}
+function openPicker() { renderPicker(); $('#picker-search').value = ''; $('#picker').showModal(); $('#picker-search').focus(); }
+$('#open-picker').onclick = openPicker;
+$('#picker-search').oninput = (e) => renderPicker(e.target.value);
+
+for (const b of $('#priority').children) {
+  b.classList.toggle('on', b.dataset.p === state.priority);
+  b.onclick = () => {
+    state.priority = b.dataset.p; localStorage.sbPriority = state.priority;
+    for (const x of $('#priority').children) x.classList.toggle('on', x === b);
+    previewRoute();
+  };
+}
+
+// Live "Auto will use…" hint while typing.
+let routeTimer;
+function previewRoute() {
+  clearTimeout(routeTimer);
+  const hint = $('#route-hint'); const text = $('#input').value.trim();
+  if (state.view !== 'chat' || state.model !== 'auto' || !text) { hint.innerHTML = ''; return; }
+  routeTimer = setTimeout(async () => {
+    const r = await api('/api/route', { message: text, priority: state.priority, hasImages: state.images.length > 0 }).catch(() => null);
+    if (!r || $('#input').value.trim() !== text) return;
+    const m = modelById(r.model);
+    hint.innerHTML = `<span class="badge-dot" style="background:${color(m?.provider)}"></span>Auto → <b>${esc(r.label)}</b> · ${esc(r.reason)}`;
+  }, 250);
+}
+
+// --- Chat --------------------------------------------------------------------
+
+function addUser(text, imgs = []) {
+  $('#empty').hidden = true;
+  const node = el('<div class="msg user"></div>');
+  if (imgs.length) {
+    const box = el('<div class="imgs"></div>');
+    for (const i of imgs) box.append(i.startsWith('data:') ? Object.assign(document.createElement('img'), { src: i }) : document.createTextNode(`📎 ${i}`));
+    node.append(box);
+  }
+  node.append(document.createTextNode(text));
+  $('#messages').append(node); scrollDown(true);
+}
+
+function addAI() {
+  const node = el(`<div class="msg ai"><div class="who"><span class="badge-dot"></span><b>Routing…</b><span class="why"></span><span class="cost"></span></div>
+    <div class="notices"></div><div class="body"><span class="thinking"><i></i><i></i><i></i></span></div>
+    <div class="actions"><button data-a="copy">Copy</button><button data-a="retry">Ask another model</button></div></div>`);
+  node.querySelector('[data-a=copy]').onclick = () => { navigator.clipboard.writeText(node.raw || ''); toast('Copied'); };
+  node.querySelector('[data-a=retry]').onclick = () => {
+    const users = [...document.querySelectorAll('.msg.user')];
+    $('#input').value = users.at(-1)?.lastChild?.textContent || '';
+    openPicker();
+    toast('Pick a model, then send to get its take in this thread.');
+  };
+  $('#messages').append(node);
+  return node;
+}
+
+function setWho(node, model, why, credits) {
+  node.querySelector('.badge-dot').style.background = color(model.provider);
+  node.querySelector('b').textContent = model.label;
+  node.querySelector('.why').textContent = why ? `· ${why}` : '';
+  if (credits != null) node.querySelector('.cost').textContent = plural(credits, 'credit');
+}
+
+function notice(node, html, bad) { node.querySelector('.notices').append(el(`<div class="notice ${bad ? 'bad' : ''}">${html}</div>`)); }
+
+let stickToBottom = true;
+$('#chat-view').addEventListener('scroll', (e) => { const v = e.target; stickToBottom = v.scrollHeight - v.scrollTop - v.clientHeight < 80; });
+function scrollDown(force) { const v = $('#chat-view'); if (force || stickToBottom) v.scrollTop = v.scrollHeight; }
+
+function stopStreaming() { state.streaming?.abort(); state.streaming = null; setSending(false); }
+function setSending(on) {
+  const b = $('#send'); b.classList.toggle('stop', on); b.textContent = on ? '■' : '↑'; b.setAttribute('aria-label', on ? 'Stop' : 'Send');
+}
+
+async function send(text) {
+  const images = state.images.map((i) => ({ mediaType: i.mediaType, data: i.data }));
+  const previews = state.images.map((i) => i.url);
+  addUser(text, previews);
+  state.images = []; renderAttachments();
+  const ai = addAI(); const body = ai.querySelector('.body');
+  let raw = ''; let frame = 0;
+  const paint = () => { frame = 0; body.innerHTML = md(raw); body.classList.add('cursor'); scrollDown(); };
+  const ac = new AbortController(); state.streaming = ac; setSending(true);
+  try {
+    await stream('/api/chat', { conversationId: state.conversationId, model: state.model, priority: state.priority, message: text, images }, (ev) => {
+      if (ev.type === 'conversation') { if (!state.conversationId) { state.conversationId = ev.id; loadConversations(); } }
+      else if (ev.type === 'route') setWho(ai, { label: ev.label, provider: ev.provider }, ev.auto || ev.reason.startsWith('failover') ? ev.reason : '');
+      else if (ev.type === 'failover') notice(ai, `${esc(ev.from)} is unavailable right now, so ${esc(ev.to)} picked this up.`);
+      else if (ev.type === 'text') { raw += ev.text; frame ||= requestAnimationFrame(paint); }
+      else if (ev.type === 'done') {
+        ai.querySelector('.cost').textContent = `${plural(ev.credits, 'credit')} · ${plural(ev.input + ev.output, 'token')}`;
+        state.me.credits = ev.balance; renderAccount();
+      } else if (ev.type === 'error') {
+        body.innerHTML = '';
+        const n = el(`<div class="notice bad">${esc(ev.message)}</div>`);
+        if (ev.code === 'upgrade' || ev.code === 'credits') { const b = el('<button>See plans</button>'); b.onclick = openUsage; n.append(b); }
+        ai.querySelector('.notices').append(n);
+      }
+    }, ac.signal);
+  } catch (err) {
+    if (err.name !== 'AbortError') { body.innerHTML = ''; notice(ai, esc(err.message), true); }
+  } finally {
+    cancelAnimationFrame(frame);
+    if (raw) body.innerHTML = md(raw);
+    else if (body.querySelector('.thinking')) body.innerHTML = '';
+    body.classList.remove('cursor'); ai.raw = raw;
+    if (state.streaming === ac) { state.streaming = null; setSending(false); }
+  }
+}
+
+// --- Compare -------------------------------------------------------------------
+
+function setView(v) {
+  state.view = v;
+  $('#chat-view').hidden = v !== 'chat'; $('#compare-view').hidden = v !== 'compare';
+  $('#open-picker').style.visibility = v === 'chat' ? '' : 'hidden';
+  $('#priority').style.visibility = v === 'chat' ? '' : 'hidden';
+  $('#input').placeholder = v === 'compare' ? 'One prompt, every model you picked…' : $('#input').placeholder;
+  if (v === 'compare') renderCompare(); else renderPill();
+  previewRoute();
+}
+
+function renderCompare() {
+  const allowed = state.models.filter((m) => m.allowed && m.enabled);
+  state.compare = state.compare.filter((id) => allowed.some((m) => m.id === id));
+  if (state.compare.length < 2) state.compare = [...new Set(allowed.map((m) => m.provider))].map((p) => allowed.find((m) => m.provider === p).id).slice(0, 3);
+  const chips = $('#compare-models'); chips.innerHTML = '';
+  for (const m of allowed) {
+    const on = state.compare.includes(m.id);
+    const c = el(`<button class="chip ${on ? 'on' : ''}"><span class="badge-dot" style="background:${color(m.provider)}"></span>${esc(m.label)}</button>`);
+    c.disabled = !on && state.compare.length >= 4;
+    c.onclick = () => {
+      state.compare = on ? state.compare.filter((x) => x !== m.id) : [...state.compare, m.id];
+      localStorage.sbCompare = JSON.stringify(state.compare); renderCompare();
+    };
+    chips.append(c);
+  }
+  const lanes = $('#lanes');
+  if (!lanes.dataset.ran) {
+    lanes.innerHTML = '';
+    for (const id of state.compare) {
+      const m = modelById(id);
+      lanes.append(el(`<div class="lane"><div class="lane-head"><span class="badge-dot" style="background:${color(m.provider)}"></span>${esc(m.label)}</div><div class="lane-empty">Waiting for a prompt</div></div>`));
+    }
+  }
+}
+
+async function runCompare(text) {
+  if (state.compare.length < 2) return toast('Pick at least two models.');
+  const ids = [...state.compare]; const lanes = $('#lanes'); lanes.innerHTML = ''; lanes.dataset.ran = '1';
+  const t0 = performance.now();
+  const L = ids.map((id) => {
+    const m = modelById(id);
+    const node = el(`<div class="lane"><div class="lane-head"><span class="badge-dot" style="background:${color(m.provider)}"></span><span class="lname">${esc(m.label)}</span><span class="stats">waiting…</span></div><div class="notices"></div><div class="body"><span class="thinking"><i></i><i></i><i></i></span></div></div>`);
+    lanes.append(node);
+    return { node, raw: '', first: 0, done: 0 };
+  });
+  const ac = new AbortController(); state.streaming = ac; setSending(true);
+  const images = state.images.map((i) => ({ mediaType: i.mediaType, data: i.data })); state.images = []; renderAttachments();
+  const secs = (ms) => `${(ms / 1000).toFixed(1)}s`;
+  try {
+    await stream('/api/compare', { message: text, models: ids, images }, (ev) => {
+      const lane = L[ev.lane]; const body = lane.node.querySelector('.body'); const stats = lane.node.querySelector('.stats');
+      if (ev.type === 'text') {
+        if (!lane.first) lane.first = performance.now() - t0;
+        lane.raw += ev.text; body.innerHTML = md(lane.raw);
+        stats.textContent = `first token ${secs(lane.first)}`;
+      } else if (ev.type === 'route' && ev.reason.startsWith('failover')) lane.node.querySelector('.lname').textContent = ev.label;
+      else if (ev.type === 'failover') lane.node.querySelector('.notices').append(el(`<div class="notice">${esc(ev.from)} unavailable, using ${esc(ev.to)}</div>`));
+      else if (ev.type === 'done') {
+        lane.done = performance.now() - t0;
+        stats.textContent = `${secs(lane.first)} first · ${secs(lane.done)} total · ${fmt(ev.credits)} cr`;
+        state.me.credits = ev.balance; renderAccount();
+      } else if (ev.type === 'error') body.innerHTML = `<div class="notice bad">${esc(ev.message)}</div>`;
+    }, ac.signal);
+    const finished = L.filter((l) => l.done);
+    if (finished.length > 1) {
+      const win = finished.reduce((a, b) => (a.done < b.done ? a : b));
+      win.node.classList.add('win'); win.node.querySelector('.lane-head .lname').after(el('<span class="trophy">fastest</span>'));
+    }
+  } catch (err) { if (err.name !== 'AbortError') toast(err.message); }
+  finally { if (state.streaming === ac) { state.streaming = null; setSending(false); } }
+}
+
+$('#open-compare').onclick = () => { stopStreaming(); setView('compare'); $('#app').classList.remove('nav-open'); $('#input').focus(); };
+$('#new-chat').onclick = newChat;
+
+// --- Composer ------------------------------------------------------------------
+
+const input = $('#input');
+function autosize() { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, 220)}px`; }
+input.addEventListener('input', () => { autosize(); previewRoute(); });
+input.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#composer').requestSubmit(); }
+});
+$('#composer').onsubmit = (e) => {
+  e.preventDefault();
+  if (state.streaming) return stopStreaming();
+  const text = input.value.trim();
+  if (!text && !state.images.length) return;
+  input.value = ''; autosize(); $('#route-hint').innerHTML = '';
+  state.view === 'compare' ? runCompare(text) : send(text);
+};
+for (const b of document.querySelectorAll('.starters button')) b.onclick = () => { input.value = b.textContent; autosize(); previewRoute(); input.focus(); };
+
+async function addFiles(files) {
+  for (const f of [...files].filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type)).slice(0, 4 - state.images.length)) {
+    if (f.size > 5 * 1024 * 1024) { toast(`${f.name} is over 5 MB.`); continue; }
+    const url = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); });
+    state.images.push({ mediaType: f.type, data: url.split(',')[1], url });
+  }
+  renderAttachments(); previewRoute();
+}
+function renderAttachments() {
+  const box = $('#attachments'); box.innerHTML = '';
+  state.images.forEach((img, i) => {
+    const n = el('<div><img alt=""><button type="button">✕</button></div>');
+    n.querySelector('img').src = img.url;
+    n.querySelector('button').onclick = () => { state.images.splice(i, 1); renderAttachments(); };
+    box.append(n);
+  });
+}
+$('#file').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
+input.addEventListener('paste', (e) => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files); } });
+$('.main').addEventListener('dragover', (e) => e.preventDefault());
+$('.main').addEventListener('drop', (e) => { e.preventDefault(); addFiles(e.dataTransfer.files); });
+
+// Copy buttons on code blocks.
+document.addEventListener('click', (e) => {
+  if (e.target.matches('pre .copy')) { navigator.clipboard.writeText(e.target.nextElementSibling.textContent); e.target.textContent = 'Copied'; setTimeout(() => (e.target.textContent = 'Copy'), 1200); }
+  if (e.target.matches('[data-close]')) e.target.closest('dialog').close();
+});
+
+// --- Usage & plans ---------------------------------------------------------------
+
+async function openUsage() {
+  const u = await api('/api/usage'); state.me = { ...state.me, ...u }; renderAccount();
+  const perks = {
+    free: ['Haiku, Flash, GPT Astra, DeepSeek', 'Auto routing and compare', 'Image input'],
+    pro: ['Everything in Free', 'Claude Opus & Sonnet, GPT Sol, Gemini Pro, Grok, Mistral', '7.5× the credits'],
+    max: ['Everything in Pro', 'Claude Fable, the most capable model', '25× the credits for heavy use'],
+  };
+  const rows = u.byModel.map((r) => { const m = modelById(r.model); return `<tr><td><span class="badge-dot" style="display:inline-block;background:${color(m?.provider)}"></span> ${esc(m?.label ?? r.model)}</td><td class="n">${fmt(r.requests)}</td><td class="n">${fmt(r.input)}</td><td class="n">${fmt(r.output)}</td><td class="n">${fmt(r.credits)}</td></tr>`; }).join('');
+  const resets = new Date(u.periodStart + 30 * 864e5).toLocaleDateString();
+  $('#usage-body').innerHTML = `
+    <div><div class="meter-top"><span>${fmt(u.credits)} of ${fmt(u.allowance)} credits left</span><span class="muted">Resets ${resets}</span></div>
+      <div class="bar"><i style="width:${Math.min(100, (u.credits / u.allowance) * 100)}%"></i></div>
+      <p class="muted" style="font-size:13px;margin:8px 0 0">One credit is $0.001 of model cost, the same rate on every provider. A short answer costs a credit or two; a long Opus essay, a hundred or so.</p></div>
+    <div class="plans">${Object.entries(state.plans).map(([id, p]) => `
+      <div class="plan ${u.plan === id ? 'current' : ''}"><h4>${p.name}${u.plan === id ? '<span class="trophy">current</span>' : ''}</h4>
+      <div class="price">$${p.priceUsd}<small>/month</small></div><div class="muted" style="font-size:13px">${fmt(p.credits)} credits a month</div>
+      <ul>${perks[id].map((x) => `<li>${x}</li>`).join('')}</ul>
+      ${u.plan !== id && id !== 'free' ? `<button class="primary" data-plan="${id}">Upgrade to ${p.name}</button>` : ''}</div>`).join('')}</div>
+    <div><h4 style="margin:0 0 6px">This period by model</h4>${rows ? `<table><tr><th>Model</th><th class="n">Requests</th><th class="n">Input tokens</th><th class="n">Output tokens</th><th class="n">Credits</th></tr>${rows}</table>` : '<p class="muted">No usage yet this period.</p>'}</div>`;
+  for (const b of document.querySelectorAll('[data-plan]')) b.onclick = async () => {
+    b.disabled = true;
+    try { const r = await api('/api/billing/checkout', { plan: b.dataset.plan }); location.href = r.url; }
+    catch (e) { toast(e.message); b.disabled = false; }
+  };
+  if (!$('#usage').open) $('#usage').showModal();
+}
+$('#open-usage').onclick = openUsage;
+
+// --- Keyboard + mobile ----------------------------------------------------------
+
+document.addEventListener('keydown', (e) => {
+  const mod = e.metaKey || e.ctrlKey;
+  if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); openPicker(); }
+  if (mod && e.key.toLowerCase() === 'j') { e.preventDefault(); newChat(); }
+  if (e.key === 'Escape' && state.streaming) stopStreaming();
+});
+$('#menu').onclick = () => $('#app').classList.toggle('nav-open');
+
+// --- Boot ------------------------------------------------------------------------
+
+async function boot() {
+  const { models, plans } = await api('/api/models');
+  state.models = models; state.plans = plans;
+  if (state.model !== 'auto' && !modelById(state.model)?.allowed) state.model = 'auto';
+  $('#auth').hidden = true; $('#app').hidden = false;
+  $('#demo-tag').hidden = models.every((m) => m.live || !m.enabled);
+  renderAccount(); renderPill(); await loadConversations();
+  const up = new URLSearchParams(location.search).get('upgraded');
+  if (up) { toast(`Welcome to ${plans[up]?.name ?? up}. Your credits are topped up.`); history.replaceState(null, '', '/'); }
+  input.focus();
+}
+
+(async () => {
+  try { state.me = await api('/api/me'); await boot(); }
+  catch { $('#auth').hidden = false; }
+})();

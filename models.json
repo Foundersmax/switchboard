@@ -1,0 +1,21 @@
+{
+  "_note": "Prices are USD per million tokens and drive credit billing. Check each provider's price page and model list before launch; edit this file, no code change needed.",
+  "models": [
+    { "id": "claude-opus-5-5",   "provider": "anthropic", "label": "Claude Opus 5.5",   "tier": "pro",  "quality": 5, "speed": 3, "context": 1000000, "vision": true,  "skills": ["code", "reasoning", "writing", "analysis", "long"], "price": { "in": 4,    "out": 20 } },
+    { "id": "claude-sonnet-5-5", "provider": "anthropic", "label": "Claude Sonnet 5.5", "tier": "pro",  "quality": 4, "speed": 4, "context": 1000000, "vision": true,  "skills": ["code", "writing", "analysis", "long"],              "price": { "in": 2,    "out": 10 } },
+    { "id": "claude-haiku-5-5",  "provider": "anthropic", "label": "Claude Haiku 5.5",  "tier": "free", "quality": 3, "speed": 5, "context": 1000000, "vision": true,  "skills": ["quick", "code", "long"],                             "price": { "in": 0.1,  "out": 0.5 } },
+    { "id": "claude-fable-5-2",  "provider": "anthropic", "label": "Claude Fable 5.2",  "tier": "max",  "quality": 5, "speed": 2, "context": 1000000, "vision": true,  "skills": ["reasoning", "code", "analysis", "long"],             "price": { "in": 8,    "out": 40 } },
+
+    { "id": "gpt-6.2-sol",       "provider": "openai",    "label": "GPT-6.2 Sol",       "tier": "pro",  "quality": 5, "speed": 3, "context": 400000,  "vision": true,  "skills": ["reasoning", "code", "analysis"],                     "price": { "in": 5,    "out": 20 } },
+    { "id": "gpt-6.2-astra",     "provider": "openai",    "label": "GPT-6.2 Astra",     "tier": "free", "quality": 4, "speed": 5, "context": 400000,  "vision": true,  "skills": ["quick", "writing", "creative"],                      "price": { "in": 0.5,  "out": 2 } },
+
+    { "id": "gemini-3.1-pro-preview", "provider": "google", "label": "Gemini 3.1 Pro", "tier": "pro",  "quality": 5, "speed": 3, "context": 1000000, "vision": true,  "skills": ["reasoning", "analysis", "long", "research"],         "price": { "in": 2,    "out": 12 } },
+    { "id": "gemini-3.7-flash",  "provider": "google",    "label": "Gemini 3.7 Flash",  "tier": "free", "quality": 4, "speed": 5, "context": 1000000, "vision": true,  "skills": ["quick", "long", "code"],                             "price": { "in": 0.3,  "out": 2.5 } },
+
+    { "id": "grok-4.7",          "provider": "xai",       "label": "Grok 4.7",          "tier": "pro",  "quality": 5, "speed": 3, "context": 500000,  "vision": true,  "skills": ["code", "reasoning", "research", "creative"],         "price": { "in": 3,    "out": 15 } },
+    { "id": "grok-4.6",          "provider": "xai",       "label": "Grok 4.6",          "tier": "pro",  "quality": 4, "speed": 4, "context": 500000,  "vision": true,  "skills": ["creative", "writing", "quick"],                      "price": { "in": 2,    "out": 10 } },
+
+    { "id": "deepseek-chat",     "provider": "deepseek",  "label": "DeepSeek",          "tier": "free", "quality": 3, "speed": 4, "context": 128000,  "vision": false, "skills": ["code", "quick"],                                     "price": { "in": 0.3,  "out": 1.2 } },
+    { "id": "mistral-large-latest", "provider": "mistral", "label": "Mistral Large",    "tier": "pro",  "quality": 4, "speed": 4, "context": 128000,  "vision": false, "skills": ["writing", "creative", "quick"],                      "price": { "in": 2,    "out": 6 } }
+  ]
+}

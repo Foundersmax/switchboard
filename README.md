@@ -1,0 +1,43 @@
+# Switchboard
+
+Every frontier AI model on one subscription: Claude, GPT, Gemini, Grok, DeepSeek and Mistral. Users switch models on any message, let **Auto** pick the right one, or **Compare** up to four side by side. One credit balance covers all of them.
+
+```bash
+npm install
+npm start          # http://localhost:8787
+npm test
+```
+
+It runs with no keys: providers without a key give clearly labelled demo replies. Copy `.env.example` to `.env` and add keys to go live.
+
+## What it does
+
+- **One thread, any model.** History is stored in a provider-neutral format, so a conversation can move from Claude to Gemini to Grok on any turn.
+- **Auto routing.** A fast, local classifier reads each message (code, reasoning, writing, research, creative, long context, images, quick question) and scores every model the user's plan allows. *Best / Balanced / Fast* sets the quality-vs-cost trade-off. The composer shows which model Auto will use as you type.
+- **Failover.** If a provider rate-limits or goes down before the first token, the request moves to the next-best model and the user sees why.
+- **Compare.** One prompt, up to four models, streamed in parallel with time to first token, total time and cost per model.
+- **One currency.** 1 credit = $0.001 of real model cost on every provider. The output cap shrinks to fit the balance, so users never overspend.
+- **Plans.** Free, Pro ($20, 15k credits) and Max ($60, 50k credits) unlock model tiers. Stripe Checkout and a signed webhook handle upgrades and cancellations.
+
+## Architecture
+
+```
+public/            Single-page client (vanilla JS, no build)
+src/server.ts      HTTP + SSE API, auth, rate limits, static files
+src/gateway.ts     Route → check plan and credits → stream → fail over → meter
+src/router.ts      Intent classifier and model scoring
+src/providers/     One adapter per API: Anthropic, OpenAI-compatible (OpenAI, xAI, DeepSeek, Mistral), Gemini, demo
+src/billing.ts     Plans and credit maths;  src/stripe.ts  Checkout and webhook verification
+src/db.ts          SQLite (node:sqlite): users, sessions, conversations, messages, usage ledger
+models.json        The model catalog: IDs, tiers, skills, quality, speed, prices
+```
+
+Adding a model means adding a line to `models.json`. Adding a provider means writing one adapter that turns the shared `ChatRequest` into a stream of `text` and `usage` events.
+
+## Before launch
+
+- **Check `models.json`.** Claude IDs and prices are current. The OpenAI, Gemini, Grok, DeepSeek and Mistral IDs and prices are best-known values: confirm them on each provider's models and pricing pages, since credits are billed from these numbers.
+- **Set `DEMO_MODE=0`** so models without keys are hidden.
+- **Stripe:** create Pro and Max prices, set `STRIPE_*`, and point a webhook at `/api/billing/webhook` for `checkout.session.completed` and `customer.subscription.deleted`.
+- **Deploy:** `docker build -t switchboard .` and mount a volume at `/data`. SQLite suits a single instance; move to Postgres before scaling out.
+- **Review provider terms.** Reselling model access is allowed under some provider terms and restricted under others. Check each one.

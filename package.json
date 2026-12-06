@@ -1,0 +1,20 @@
+{
+  "name": "switchboard",
+  "private": true,
+  "version": "0.1.0",
+  "description": "One subscription, every frontier model: Claude, GPT, Gemini, Grok and more, with automatic routing, side-by-side compare and cross-provider failover.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning src/server.ts",
+    "dev": "node --env-file-if-exists=.env --watch --disable-warning=ExperimentalWarning src/server.ts",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
+    "@google/genai": "^3.7.0",
+    "openai": "^7.71.0"
+  }
+}

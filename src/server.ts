@@ -1,0 +1,295 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { extname, join, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { openDb, type DB } from './db.ts';
+import { loadCatalog, tierAllows } from './catalog.ts';
+import { buildRegistry, type Registry } from './providers/index.ts';
+import { createSession, endSession, login, setPlan, signup, userFromToken, type User } from './auth.ts';
+import { available, run, type Ctx, type GatewayEvent } from './gateway.ts';
+import { route, type Priority } from './router.ts';
+import { PLANS } from './billing.ts';
+import { createCheckout, planChange, verifyWebhook } from './stripe.ts';
+import { UserError, type Image, type Model, type Msg, type Tier } from './types.ts';
+
+const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
+const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+const SYSTEM = 'You are a helpful assistant inside Switchboard, a multi-model AI workspace. Answer clearly; use Markdown where it helps.';
+const MAX_BODY = 12 * 1024 * 1024; // images ride in the body as base64
+const MAX_COMPARE = 4;
+
+export interface AppOptions {
+  db?: DB; catalog?: Model[]; registry?: Registry; env?: NodeJS.ProcessEnv;
+}
+
+class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) { super(message); this.status = status; }
+}
+
+// --- small helpers ------------------------------------------------------------
+
+const json = (res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) => {
+  res.writeHead(status, { 'content-type': 'application/json', ...headers });
+  res.end(JSON.stringify(body));
+};
+
+async function readBody(req: IncomingMessage): Promise<string> {
+  let size = 0; const chunks: Buffer[] = [];
+  for await (const c of req) {
+    size += c.length;
+    if (size > MAX_BODY) throw new HttpError(413, 'Request too large');
+    chunks.push(c);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+const parse = async (req: IncomingMessage) => {
+  try { return JSON.parse((await readBody(req)) || '{}'); } catch (e) {
+    if (e instanceof HttpError) throw e;
+    throw new HttpError(400, 'Invalid JSON');
+  }
+};
+
+const cookie = (req: IncomingMessage, name: string) =>
+  req.headers.cookie?.split(';').map((c) => c.trim().split('=')).find(([k]) => k === name)?.[1];
+
+function sse(res: ServerResponse) {
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive', 'x-accel-buffering': 'no' });
+  return (data: unknown) => res.write(`data: ${JSON.stringify(data)}\n\n`);
+}
+
+/** Simple token bucket per key (user id or IP). */
+function limiter(perMinute = 30) {
+  const buckets = new Map<string | number, { tokens: number; at: number }>();
+  return (id: string | number) => {
+    const now = Date.now(); const b = buckets.get(id) ?? { tokens: perMinute, at: now };
+    b.tokens = Math.min(perMinute, b.tokens + ((now - b.at) / 60_000) * perMinute); b.at = now;
+    buckets.set(id, b);
+    if (b.tokens < 1) throw new HttpError(429, 'Slow down a little: too many requests this minute.');
+    b.tokens -= 1;
+  };
+}
+
+/** Interleave several async streams, tagging each event with its lane. */
+async function* merge<T>(streams: AsyncIterator<T>[]): AsyncGenerator<[number, T]> {
+  const next = (i: number) => streams[i].next().then((r) => ({ i, r }));
+  const pending = new Map(streams.map((_, i) => [i, next(i)]));
+  while (pending.size) {
+    const { i, r } = await Promise.race(pending.values());
+    if (r.done) pending.delete(i);
+    else { pending.set(i, next(i)); yield [i, r.value]; }
+  }
+}
+
+function cleanImages(raw: unknown): Image[] | undefined {
+  if (!Array.isArray(raw) || !raw.length) return;
+  return raw.slice(0, 4).map((i: any) => {
+    if (!/^image\/(png|jpeg|gif|webp)$/.test(i?.mediaType) || typeof i?.data !== 'string') throw new HttpError(400, 'Images must be PNG, JPEG, GIF or WebP.');
+    return { mediaType: i.mediaType, data: i.data };
+  });
+}
+
+// --- app ----------------------------------------------------------------------
+
+export function createApp(opts: AppOptions = {}) {
+  const env = opts.env ?? process.env;
+  const db = opts.db ?? openDb(env.DATABASE_PATH ?? 'switchboard.db');
+  const catalog = opts.catalog ?? loadCatalog();
+  const registry = opts.registry ?? buildRegistry(env, env.DEMO_MODE !== '0');
+  const ctx: Ctx = { db, catalog, registry, system: SYSTEM, maxTokens: Number(env.MAX_OUTPUT_TOKENS ?? 8192) };
+  const limit = limiter(Number(env.RATE_LIMIT_PER_MIN ?? 30));
+  const authLimit = limiter(10); // slows password guessing
+  const ip = (req: IncomingMessage) => `ip:${(env.TRUST_PROXY === '1' && String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim()) || req.socket.remoteAddress}`;
+  const secure = env.NODE_ENV === 'production' ? '; Secure' : '';
+  const baseUrl = env.PUBLIC_URL ?? `http://localhost:${env.PORT ?? 8787}`;
+
+  const authed = (req: IncomingMessage): User => {
+    const u = userFromToken(db, cookie(req, 'sb'));
+    if (!u) throw new HttpError(401, 'Sign in first.');
+    return u;
+  };
+  const session = (res: ServerResponse, user: User, status = 200) => {
+    const token = createSession(db, user.id);
+    json(res, status, me(user), { 'set-cookie': `sb=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000${secure}` });
+  };
+  const me = (u: User) => ({ id: u.id, email: u.email, plan: u.plan, credits: u.credits, allowance: PLANS[u.plan].credits, periodStart: u.period_start });
+
+  const ownConversation = (u: User, id: number) => {
+    const c = db.prepare('SELECT * FROM conversations WHERE id = ? AND user_id = ?').get(id, u.id) as any;
+    if (!c) throw new HttpError(404, 'Conversation not found');
+    return c;
+  };
+  const history = (conversationId: number): Msg[] =>
+    (db.prepare('SELECT role, content, images FROM messages WHERE conversation_id = ? ORDER BY id').all(conversationId) as any[])
+      .map((m) => ({ role: m.role, content: m.content, images: m.images ? JSON.parse(m.images) : undefined }));
+
+  const routes: Record<string, (req: IncomingMessage, res: ServerResponse, p: string[]) => Promise<void> | void> = {
+    'POST /api/auth/signup': async (req, res) => { authLimit(ip(req)); const b = await parse(req); session(res, signup(db, String(b.email ?? ''), String(b.password ?? '')), 201); },
+    'POST /api/auth/login': async (req, res) => { authLimit(ip(req)); const b = await parse(req); session(res, login(db, String(b.email ?? ''), String(b.password ?? ''))); },
+    'POST /api/auth/logout': (req, res) => {
+      const t = cookie(req, 'sb'); if (t) endSession(db, t);
+      json(res, 200, { ok: true }, { 'set-cookie': `sb=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secure}` });
+    },
+    'GET /api/me': (req, res) => json(res, 200, me(authed(req))),
+
+    'GET /api/models': (req, res) => {
+      const u = authed(req);
+      json(res, 200, {
+        plans: PLANS,
+        models: catalog.map((m) => ({
+          ...m, allowed: tierAllows(u.plan, m), live: registry.live(m.provider), enabled: !!registry.get(m.provider),
+        })),
+      });
+    },
+
+    'POST /api/route': async (req, res) => {
+      const u = authed(req); const b = await parse(req);
+      const r = route(available(ctx, u), [{ role: 'user', content: String(b.message ?? ''), images: b.hasImages ? [{ mediaType: 'image/png', data: '' }] : undefined }], b.priority);
+      json(res, 200, r ? { model: r.model.id, label: r.model.label, reason: r.reason, skill: r.intent.skill } : null);
+    },
+
+    'GET /api/conversations': (req, res) => {
+      const u = authed(req);
+      json(res, 200, db.prepare('SELECT id, title, updated FROM conversations WHERE user_id = ? ORDER BY updated DESC LIMIT 200').all(u.id));
+    },
+    'GET /api/conversations/:id': (req, res, [id]) => {
+      const u = authed(req); const c = ownConversation(u, Number(id));
+      const messages = db.prepare('SELECT id, role, content, images, model, route, input_tokens, output_tokens, credits, created FROM messages WHERE conversation_id = ? ORDER BY id').all(c.id) as any[];
+      json(res, 200, { ...c, messages: messages.map((m) => ({ ...m, images: m.images ? JSON.parse(m.images).length : 0 })) });
+    },
+    'DELETE /api/conversations/:id': (req, res, [id]) => {
+      const u = authed(req); ownConversation(u, Number(id));
+      db.prepare('DELETE FROM conversations WHERE id = ?').run(Number(id));
+      json(res, 200, { ok: true });
+    },
+
+    'POST /api/chat': async (req, res) => {
+      const u = authed(req); limit(u.id);
+      const b = await parse(req);
+      const text = String(b.message ?? '').trim();
+      const images = cleanImages(b.images);
+      if (!text && !images) throw new HttpError(400, 'Say something first.');
+      const now = Date.now();
+      let convId = Number(b.conversationId) || 0;
+      if (convId) ownConversation(u, convId);
+      else convId = Number(db.prepare('INSERT INTO conversations (user_id, title, created, updated) VALUES (?, ?, ?, ?)')
+        .run(u.id, (text || 'Image').slice(0, 60), now, now).lastInsertRowid);
+
+      const messages = [...history(convId), { role: 'user' as const, content: text, images }];
+      const ac = new AbortController();
+      res.on('close', () => ac.abort());
+      const send = sse(res);
+      send({ type: 'conversation', id: convId });
+
+      let routeInfo: GatewayEvent | undefined;
+      let finished = false;
+      for await (const ev of run(ctx, { user: u, model: String(b.model ?? 'auto'), priority: b.priority as Priority, messages, signal: ac.signal })) {
+        if (ev.type === 'route') routeInfo = ev;
+        if (ev.type === 'done') {
+          // Save the exchange only once it succeeds, so a failed turn can simply be retried.
+          db.prepare('INSERT INTO messages (conversation_id, role, content, images, created) VALUES (?, ?, ?, ?, ?)')
+            .run(convId, 'user', text, images ? JSON.stringify(images) : null, now);
+          db.prepare('INSERT INTO messages (conversation_id, role, content, model, route, input_tokens, output_tokens, credits, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(convId, 'assistant', ev.text, ev.model, routeInfo?.type === 'route' ? routeInfo.reason : null, ev.input, ev.output, ev.credits, Date.now());
+          db.prepare('UPDATE conversations SET updated = ? WHERE id = ?').run(Date.now(), convId);
+          finished = true;
+          const { text: _t, ...rest } = ev;
+          send(rest);
+        } else send(ev);
+      }
+      if (!finished && !history(convId).length) db.prepare('DELETE FROM conversations WHERE id = ?').run(convId);
+      res.end();
+    },
+
+    // Same prompt, several models, streamed side by side. Not saved to a thread.
+    'POST /api/compare': async (req, res) => {
+      const u = authed(req); limit(u.id);
+      const b = await parse(req);
+      const text = String(b.message ?? '').trim();
+      const models: string[] = Array.isArray(b.models) ? [...new Set(b.models.map(String))].slice(0, MAX_COMPARE) : [];
+      if (!text || models.length < 2) throw new HttpError(400, 'Pick at least two models and write a prompt.');
+      const images = cleanImages(b.images);
+      const ac = new AbortController();
+      res.on('close', () => ac.abort());
+      const send = sse(res);
+      const streams = models.map((model) => run(ctx, { user: u, model, messages: [{ role: 'user', content: text, images }], signal: ac.signal }));
+      for await (const [lane, ev] of merge(streams)) {
+        if (ev.type === 'done') { const { text: _t, ...rest } = ev; send({ lane, ...rest }); }
+        else send({ lane, ...ev });
+      }
+      res.end();
+    },
+
+    'GET /api/usage': (req, res) => {
+      const u = authed(req);
+      const byModel = db.prepare(`SELECT model, COUNT(*) AS requests, SUM(input_tokens) AS input, SUM(output_tokens) AS output, SUM(credits) AS credits
+        FROM usage WHERE user_id = ? AND created >= ? GROUP BY model ORDER BY credits DESC`).all(u.id, u.period_start);
+      json(res, 200, { ...me(u), byModel });
+    },
+
+    'POST /api/billing/checkout': async (req, res) => {
+      const u = authed(req); const { plan } = await parse(req);
+      if (!(plan in PLANS) || plan === 'free') throw new HttpError(400, 'Unknown plan');
+      const priceId = env[`STRIPE_PRICE_${String(plan).toUpperCase()}`];
+      if (env.STRIPE_SECRET_KEY && priceId) {
+        return json(res, 200, { url: await createCheckout({ secretKey: env.STRIPE_SECRET_KEY, priceId, userId: u.id, email: u.email, plan, baseUrl }) });
+      }
+      if (env.NODE_ENV === 'production') throw new HttpError(503, 'Billing is not configured.');
+      setPlan(db, u.id, plan as Tier); // dev: instant upgrade, no payment
+      json(res, 200, { url: `/?upgraded=${plan}`, dev: true });
+    },
+    'POST /api/billing/webhook': async (req, res) => {
+      if (!env.STRIPE_WEBHOOK_SECRET) throw new HttpError(503, 'Webhook secret not set');
+      let event;
+      try { event = verifyWebhook(await readBody(req), req.headers['stripe-signature'] as string, env.STRIPE_WEBHOOK_SECRET); }
+      catch (e) { throw new HttpError(400, (e as Error).message); }
+      const change = planChange(event);
+      if (change?.userId) setPlan(db, change.userId, change.plan, change.customer);
+      json(res, 200, { received: true });
+    },
+  };
+
+  const match = (method: string, path: string) => {
+    for (const [key, fn] of Object.entries(routes)) {
+      const [m, pattern] = key.split(' ');
+      if (m !== method) continue;
+      const a = pattern.split('/'), b = path.split('/');
+      if (a.length !== b.length) continue;
+      const params: string[] = [];
+      if (a.every((seg, i) => (seg.startsWith(':') ? (params.push(decodeURIComponent(b[i])), true) : seg === b[i]))) return { fn, params };
+    }
+  };
+
+  return createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://x');
+    try {
+      if (url.pathname.startsWith('/api/')) {
+        // Reject cross-site writes: cookie auth plus an Origin check.
+        const origin = req.headers.origin;
+        if (req.method !== 'GET' && origin && new URL(origin).host !== req.headers.host && url.pathname !== '/api/billing/webhook') {
+          throw new HttpError(403, 'Cross-origin request refused');
+        }
+        const hit = match(req.method ?? 'GET', url.pathname);
+        if (!hit) throw new HttpError(404, 'Not found');
+        return await hit.fn(req, res, hit.params);
+      }
+      const rel = normalize(url.pathname === '/' ? 'index.html' : url.pathname.slice(1));
+      if (rel.startsWith('..')) throw new HttpError(404, 'Not found');
+      const body = await readFile(join(PUBLIC, rel)).catch(() => null);
+      if (!body) throw new HttpError(404, 'Not found');
+      res.writeHead(200, { 'content-type': MIME[extname(rel)] ?? 'application/octet-stream', 'x-content-type-options': 'nosniff' });
+      res.end(body);
+    } catch (e) {
+      const status = e instanceof HttpError ? e.status : e instanceof UserError ? 400 : 500;
+      if (status === 500) console.error(e);
+      if (res.headersSent) { res.end(); return; }
+      json(res, status, { error: status === 500 ? 'Something went wrong.' : (e as Error).message });
+    }
+  });
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const port = Number(process.env.PORT ?? 8787);
+  createApp().listen(port, () => console.log(`Switchboard on http://localhost:${port}`));
+}
