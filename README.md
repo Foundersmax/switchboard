@@ -22,6 +22,7 @@ It runs with no keys: providers without a key give clearly labelled demo replies
 - **Prompt caching.** Each turn reuses the earlier conversation (and attached documents) from the provider's cache where it can: on by default for Claude, automatic on OpenAI, Gemini and Grok. Cached tokens bill at the provider's cache rate, so long threads cost less, and users see the saving.
 - **Custom instructions.** Tell Switchboard once who you are and how you like answers; every model gets it, in chat and Compare.
 - **Chat search.** Search every chat by title or by anything said in it; matches are highlighted with a snippet.
+- **Chat menu.** Rename, pin to the top, export as Markdown, or delete any chat from the sidebar.
 - **Share links.** A read-only link to a chat, frozen at the moment you share it; update it or turn it off any time. Attachments show by name only.
 - **Account controls.** Change password (signs out other devices), export everything as JSON, or delete the account, which cancels any paid plan in Stripe first.
 - **Forgot password.** Emailed reset link that works once, for an hour, and signs out every other device. The reply is the same whether or not an account exists.

@@ -50,8 +50,6 @@ kbd { font: 11px var(--mono); color: var(--muted); border: 1px solid var(--line-
 .conv { display: flex; align-items: center; padding: 7px 10px; border-radius: 8px; color: #c9c9d2; font-size: 14px; cursor: pointer; }
 .conv span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .conv:hover, .conv.on { background: #1f1f26; color: var(--text); }
-.conv .del { opacity: 0; color: var(--muted); padding: 0 4px; }
-.conv:hover .del { opacity: 1; }
 .account { border-top: 1px solid var(--line); padding-top: 12px; display: grid; gap: 8px; }
 .meter { text-align: left; padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2); }
 .meter:hover { border-color: var(--line-2); }
@@ -319,3 +317,12 @@ td.n, th.n { text-align: right; }
 .notice-actions .primary { color: #fff; background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
 .msg.ai.failed .actions { display: none; }
 .lane-continue { margin: auto 14px 14px; align-self: flex-start; }
+
+.conv { position: relative; }
+.conv .more { opacity: 0; color: var(--muted); padding: 0 6px; font-size: 16px; line-height: 1; }
+.conv:hover .more, .conv.on .more, .conv:has(.menu-pop) .more { opacity: 1; }
+.conv .more:hover { color: var(--text); }
+.menu-pop.down { bottom: auto; top: calc(100% - 2px); left: auto; right: 4px; min-width: 180px; }
+.menu-pop .danger { color: var(--bad); }
+.conv .rename { width: 100%; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 6px; padding: 2px 6px; font-size: 14px; outline: none; }
+@media (hover: none) { .conv .more { opacity: 1; } }

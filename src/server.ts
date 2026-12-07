@@ -287,16 +287,16 @@ export function createApp(opts: AppOptions = {}) {
     'GET /api/conversations': (req, res) => {
       const u = authed(req);
       const q = (new URL(req.url ?? '/', 'http://x').searchParams.get('q') ?? '').trim().slice(0, 200);
-      if (!q) return json(res, 200, db.prepare('SELECT id, title, updated FROM conversations WHERE user_id = ? ORDER BY updated DESC LIMIT 200').all(u.id));
+      if (!q) return json(res, 200, (db.prepare('SELECT id, title, updated, pinned FROM conversations WHERE user_id = ? ORDER BY pinned DESC, updated DESC LIMIT 200').all(u.id) as any[]).map((c) => ({ ...c, pinned: !!c.pinned })));
       // Title or any message, newest first; a snippet shows where the match is when the title doesn't.
       const like = `%${q.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
-      const rows = db.prepare(`SELECT c.id, c.title, c.updated,
+      const rows = db.prepare(`SELECT c.id, c.title, c.updated, c.pinned,
           (SELECT content FROM messages m WHERE m.conversation_id = c.id AND m.content LIKE ?1 ESCAPE '\\' ORDER BY m.id LIMIT 1) AS hit
         FROM conversations c WHERE c.user_id = ?2 AND (c.title LIKE ?1 ESCAPE '\\' OR EXISTS
           (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.content LIKE ?1 ESCAPE '\\'))
         ORDER BY c.updated DESC LIMIT 50`).all(like, u.id) as any[];
       const inTitle = (t: string) => t.toLowerCase().includes(q.toLowerCase());
-      json(res, 200, rows.map(({ hit, ...c }) => ({ ...c, snippet: hit && !inTitle(c.title) ? snippet(hit, q) : undefined })));
+      json(res, 200, rows.map(({ hit, ...c }) => ({ ...c, pinned: !!c.pinned, snippet: hit && !inTitle(c.title) ? snippet(hit, q) : undefined })));
     },
     'GET /api/conversations/:id': (req, res, [id]) => {
       const u = authed(req); const c = ownConversation(u, Number(id));
@@ -334,6 +334,31 @@ export function createApp(opts: AppOptions = {}) {
       }) }, { 'cache-control': 'no-store', 'x-robots-tag': 'noindex' });
     },
 
+    'PATCH /api/conversations/:id': async (req, res, [id]) => {
+      const u = authed(req); const c = ownConversation(u, Number(id)); const b = await parse(req);
+      if (b.title !== undefined) {
+        const title = String(b.title).replace(/\s+/g, ' ').trim().slice(0, 120);
+        if (!title) throw new HttpError(400, 'A chat needs a name.');
+        db.prepare('UPDATE conversations SET title = ? WHERE id = ?').run(title, c.id);
+      }
+      if (b.pinned !== undefined) db.prepare('UPDATE conversations SET pinned = ? WHERE id = ?').run(b.pinned ? 1 : 0, c.id);
+      const row = db.prepare('SELECT id, title, updated, pinned FROM conversations WHERE id = ?').get(c.id) as any;
+      json(res, 200, { ...row, pinned: !!row.pinned });
+    },
+    // The chat as a Markdown file: title, then each turn under who said it.
+    'GET /api/conversations/:id/markdown': (req, res, [id]) => {
+      const u = authed(req); const c = ownConversation(u, Number(id));
+      const rows = db.prepare('SELECT role, content, images, files, model, created FROM messages WHERE conversation_id = ? ORDER BY id').all(c.id) as any[];
+      const label = (m: string) => catalog.find((x) => x.id === m)?.label ?? m;
+      const parts = [`# ${c.title}`, `_Exported from Switchboard on ${new Date().toISOString().slice(0, 10)}_`];
+      for (const m of rows) {
+        const extras = [...(m.files ? JSON.parse(m.files).map((f: any) => f.name) : []), ...(m.images ? [`${JSON.parse(m.images).length} image(s)`] : [])];
+        parts.push(`---\n\n**${m.role === 'user' ? 'You' : label(m.model)}**${extras.length ? ` · attached: ${extras.join(', ')}` : ''}\n\n${m.content}`);
+      }
+      const name = c.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'chat';
+      res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8', 'content-disposition': `attachment; filename="${name}.md"`, 'cache-control': 'no-store' });
+      res.end(parts.join('\n\n') + '\n');
+    },
     'DELETE /api/conversations/:id': (req, res, [id]) => {
       const u = authed(req); ownConversation(u, Number(id));
       db.prepare('DELETE FROM conversations WHERE id = ?').run(Number(id));

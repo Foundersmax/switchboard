@@ -140,6 +140,42 @@ async function verifyFromLink() {
   } catch (err) { toast(err.message); }
 }
 
+// Per-chat options in the sidebar.
+function chatMenu(row, c) {
+  document.querySelector('.menu-pop')?.remove();
+  const pop = el('<div class="menu-pop down"></div>');
+  const item = (label, fn, danger) => { const b = el(`<button class="${danger ? 'danger' : ''}"></button>`); b.textContent = label; b.onclick = (e) => { e.stopPropagation(); pop.remove(); fn(); }; pop.append(b); };
+  item('Rename', () => renameChat(row, c));
+  item(c.pinned ? 'Unpin' : 'Pin to top', async () => { await api(`/api/conversations/${c.id}`, { pinned: !c.pinned }, 'PATCH'); loadConversations(); });
+  item('Export as Markdown', () => { const a = Object.assign(document.createElement('a'), { href: `/api/conversations/${c.id}/markdown`, download: '' }); a.click(); });
+  item('Delete', async () => {
+    if (!confirm(`Delete "${c.title}"? This can't be undone.`)) return;
+    await api(`/api/conversations/${c.id}`, null, 'DELETE');
+    if (state.conversationId === c.id) newChat();
+    loadConversations();
+  }, true);
+  row.append(pop);
+  setTimeout(() => document.addEventListener('click', () => pop.remove(), { once: true }));
+}
+
+function renameChat(row, c) {
+  const span = row.querySelector('.conv-text span');
+  const input = Object.assign(document.createElement('input'), { className: 'rename', value: c.title, maxLength: 120 });
+  span.replaceWith(input); input.focus(); input.select();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return; done = true;
+    const title = input.value.trim();
+    if (save && title && title !== c.title) {
+      try { await api(`/api/conversations/${c.id}`, { title }, 'PATCH'); } catch (e) { toast(e.message); }
+    }
+    loadConversations();
+  };
+  input.onclick = (e) => e.stopPropagation();
+  input.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') finish(true); if (e.key === 'Escape') finish(false); };
+  input.onblur = () => finish(true);
+}
+
 /** Text with each case-insensitive match of q wrapped in <mark>, safely escaped. */
 function highlight(text, q) {
   if (!q) return esc(text);
@@ -156,17 +192,15 @@ async function loadConversations() {
   if (q !== $('#search').value.trim()) return; // a newer search is on its way
   state.conversations = list;
   const nav = $('#conversations'); nav.innerHTML = '';
+  const pinned = q ? [] : list.filter((c) => c.pinned);
   if (q) nav.append(el(`<div class="label">${list.length ? `${fmt(list.length)} ${list.length === 1 ? 'match' : 'matches'}` : 'No chats match'}</div>`));
-  else if (list.length) nav.append(el('<div class="label">Recent</div>'));
+  else if (pinned.length) nav.append(el('<div class="label">Pinned</div>'));
   for (const c of state.conversations) {
-    const row = el(`<div class="conv ${c.id === state.conversationId ? 'on' : ''}"><div class="conv-text"><span>${highlight(c.title, q)}</span>${c.snippet ? `<small>${highlight(c.snippet, q)}</small>` : ''}</div><button class="del" title="Delete">✕</button></div>`);
+    if (!q && pinned.length && c === list.find((x) => !x.pinned)) nav.append(el('<div class="label">Recent</div>'));
+    else if (!q && !pinned.length && c === list[0]) nav.append(el('<div class="label">Recent</div>'));
+    const row = el(`<div class="conv ${c.id === state.conversationId ? 'on' : ''}"><div class="conv-text"><span>${c.pinned && q ? '📌 ' : ''}${highlight(c.title, q)}</span>${c.snippet ? `<small>${highlight(c.snippet, q)}</small>` : ''}</div><button class="more" title="More" aria-label="Chat options">⋯</button></div>`);
     row.onclick = () => openConversation(c.id);
-    row.querySelector('.del').onclick = async (e) => {
-      e.stopPropagation();
-      await api(`/api/conversations/${c.id}`, null, 'DELETE');
-      if (state.conversationId === c.id) newChat();
-      loadConversations();
-    };
+    row.querySelector('.more').onclick = (e) => { e.stopPropagation(); chatMenu(row, c); };
     nav.append(row);
   }
 }
