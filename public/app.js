@@ -870,11 +870,124 @@ $('#settings-form').onsubmit = async (e) => {
   } catch (err) { toast(err.message); }
 };
 
+// --- Command menu (⌘K) -------------------------------------------------------------
+// One box for everything: actions, models and chats. Chats are searched by
+// title and content on the server, as the sidebar search does.
+
+const ICON = {
+  new: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+  compare: '<rect x="3" y="4" width="7" height="16" rx="2"/><rect x="14" y="4" width="7" height="16" rx="2"/>',
+  model: '<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="9"/>',
+  chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/>',
+  credit: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>',
+  share: '<path d="M12 3v13M7 8l5-5 5 5"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/>',
+  out: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+};
+const pal = { items: [], active: 0, chats: null, timer: 0 };
+
+// Rank a match: whole-string start, then a word start, then anywhere, then letters in order.
+function palScore(text, q) {
+  if (!q) return { score: 1, html: esc(text) };
+  const t = text.toLowerCase(); const i = t.indexOf(q);
+  if (i >= 0) {
+    const score = i === 0 ? 4 : /\W/.test(t[i - 1]) ? 3 : 2;
+    return { score, html: `${esc(text.slice(0, i))}<mark>${esc(text.slice(i, i + q.length))}</mark>${esc(text.slice(i + q.length))}` };
+  }
+  let html = ''; let k = 0;
+  for (const ch of text) { if (k < q.length && ch.toLowerCase() === q[k]) { html += `<mark>${esc(ch)}</mark>`; k++; } else html += esc(ch); }
+  return k === q.length ? { score: 1, html } : null;
+}
+
+function palCommands() {
+  const cmds = [
+    { group: 'Actions', icon: 'new', label: 'New chat', hint: '⌘J', run: newChat },
+    { group: 'Actions', icon: 'compare', label: 'Compare models', run: () => $('#open-compare').click() },
+    { group: 'Actions', icon: 'model', label: 'Choose a model…', run: openPicker },
+  ];
+  if (state.view === 'chat' && state.conversationId) cmds.push({ group: 'Actions', icon: 'share', label: 'Share this chat', run: openShare });
+  cmds.push(
+    { group: 'Actions', icon: 'gear', label: 'Settings', run: () => $('#open-settings').click() },
+    { group: 'Actions', icon: 'credit', label: 'Usage & plans', run: openUsage },
+    { group: 'Actions', icon: 'out', label: 'Sign out', run: () => $('#logout').click() },
+    { group: 'Models', icon: 'model', label: 'Auto', hint: state.model === 'auto' ? 'current' : 'picks per message', run: () => choose('auto') },
+  );
+  for (const m of state.models.filter((x) => x.enabled)) {
+    cmds.push({ group: 'Models', icon: 'model', label: m.label, hint: m.id === state.model ? 'current' : m.allowed ? PROVIDERS[m.provider]?.name : `${state.plans[m.tier]?.name ?? m.tier} plan`,
+      run: () => (m.allowed ? choose(m.id) : (toast(`${m.label} is on the ${state.plans[m.tier].name} plan.`), openUsage())) });
+  }
+  return cmds;
+}
+
+function renderPalette() {
+  const q = $('#pal-input').value.trim().toLowerCase();
+  const found = [];
+  for (const c of palCommands()) { const m = palScore(c.label, q); if (m) found.push({ ...c, ...m }); }
+  // Without a query, actions come first and models wait to be searched for.
+  const items = q ? found.sort((a, b) => b.score - a.score) : found.filter((c) => c.group === 'Actions');
+  const chats = (q ? pal.chats ?? [] : (state.conversations ?? []).slice(0, 6)).map((c) => ({
+    group: q ? 'Chats' : 'Recent chats', icon: 'chat', label: c.title, html: palScore(c.title, q)?.html ?? esc(c.title), hint: q && !palScore(c.title, q) ? c.snippet : '', run: () => openConversation(c.id),
+  }));
+  pal.items = q ? [...items.slice(0, 8), ...chats.slice(0, 8)] : [...items, ...chats];
+  pal.active = Math.min(pal.active, Math.max(0, pal.items.length - 1));
+  const list = $('#pal-list'); list.innerHTML = '';
+  let group = '';
+  pal.items.forEach((it, i) => {
+    if (it.group !== group) { group = it.group; list.append(el(`<div class="pal-group" role="presentation">${group}</div>`)); }
+    const row = el(`<div class="pal-item" role="option" id="pal-${i}" aria-selected="${i === pal.active}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICON[it.icon]}</svg><span class="pal-text">${it.html}${it.hint ? `<small>${esc(it.hint)}</small>` : ''}</span></div>`);
+    row.onpointermove = () => { if (pal.active !== i) palMove(i - pal.active); };
+    row.onclick = () => palRun(i);
+    list.append(row);
+  });
+  if (!pal.items.length) list.append(el(`<div class="pal-empty">${pal.chats === null && q ? 'Searching…' : 'Nothing matches'}</div>`));
+  $('#pal-input').setAttribute('aria-activedescendant', pal.items.length ? `pal-${pal.active}` : '');
+}
+
+function palMove(by) {
+  if (!pal.items.length) return;
+  pal.active = (pal.active + by + pal.items.length) % pal.items.length;
+  for (const r of $('#pal-list').querySelectorAll('.pal-item')) r.setAttribute('aria-selected', r.id === `pal-${pal.active}`);
+  $(`#pal-${pal.active}`)?.scrollIntoView({ block: 'nearest' });
+  $('#pal-input').setAttribute('aria-activedescendant', `pal-${pal.active}`);
+}
+
+function palRun(i) {
+  const it = pal.items[i]; if (!it) return;
+  $('#palette').close(); it.run();
+}
+
+function openPalette() {
+  if ($('#palette').open) return $('#palette').close();
+  for (const d of document.querySelectorAll('dialog[open]')) d.close();
+  $('#pal-input').value = ''; pal.active = 0; pal.chats = null;
+  renderPalette(); $('#palette').showModal(); $('#pal-input').focus();
+}
+
+$('#pal-input').oninput = () => {
+  pal.active = 0; pal.chats = null; renderPalette();
+  clearTimeout(pal.timer);
+  const q = $('#pal-input').value.trim();
+  if (!q) return;
+  pal.timer = setTimeout(async () => {
+    try {
+      const list = await api(`/api/conversations?q=${encodeURIComponent(q)}`);
+      if ($('#pal-input').value.trim() === q) { pal.chats = list; renderPalette(); }
+    } catch { pal.chats = []; renderPalette(); }
+  }, 120);
+};
+$('#pal-input').onkeydown = (e) => {
+  if (e.key === 'ArrowDown') { e.preventDefault(); palMove(1); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); palMove(-1); }
+  else if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); palRun(pal.active); }
+};
+$('#palette').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); }); // click outside
+$('#open-palette').onclick = () => { $('#app').classList.remove('nav-open'); openPalette(); };
+
 // --- Keyboard + mobile ----------------------------------------------------------
 
 document.addEventListener('keydown', (e) => {
   const mod = e.metaKey || e.ctrlKey;
-  if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); openPicker(); }
+  if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
   if (mod && e.key.toLowerCase() === 'j') { e.preventDefault(); newChat(); }
   if (e.key === 'Escape' && state.streaming) stopStreaming();
 });
