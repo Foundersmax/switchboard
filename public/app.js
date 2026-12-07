@@ -66,7 +66,7 @@ async function stream(path, body, onEvent, signal) {
 // with sparks of light running along its links from node to node, like calls being put
 // through a switchboard; a node glows for a moment as a spark arrives.
 // The same mesh, larger and denser, is the hero on the sign-in and empty screens; it leans toward the cursor.
-const THINKING = '<span class="thinking"><canvas class="orb" aria-hidden="true"></canvas><span class="think-text">Thinking</span></span>';
+const THINKING = '<span class="thinking"><canvas class="orb wave" aria-hidden="true"></canvas><span class="think-text">Thinking</span></span>';
 const orb = (() => {
   const meshes = {};
   function mesh(N) {
@@ -86,7 +86,33 @@ const orb = (() => {
   const tilt = { x: 0, y: 0, tx: 0, ty: 0 };
   addEventListener('pointermove', (e) => { tilt.tx = (e.clientX / innerWidth - 0.5) * 1.2; tilt.ty = (e.clientY / innerHeight - 0.5) * 1.2; }, { passive: true });
   let running = false;
+  // While a model thinks: a few soft lines rippling together, a pink one leading, like a signal on a scope.
+  function wave(c, now, ink, signal) {
+    const W = c.clientWidth; const H = c.clientHeight; const dpr = devicePixelRatio || 1;
+    if (c.width !== Math.round(W * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+    const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    c.seed ??= Math.random() * 100; // each wave keeps its own rhythm, so Compare lanes don't move in lockstep
+    const t = now / 1000 + c.seed; const mid = H / 2; const A = H * 0.44 * (0.7 + 0.3 * Math.sin(t * 1.7)); // the swell rises and falls
+    const lines = [[1.6, 2.6, 0, 0.22], [2.1, -1.9, 1.3, 0.3], [1.2, 3.4, 2.6, 0.18], [1.8, 2.2, 0.7, 1]]; // [cycles, speed, phase, alpha]; last one leads
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    lines.forEach(([f, v, ph, a], n) => {
+      const lead = n === lines.length - 1;
+      g.strokeStyle = lead ? signal : ink; g.globalAlpha = a; g.lineWidth = lead ? 1.6 : 1;
+      g.beginPath();
+      for (let x = 0; x <= W; x += 1.5) {
+        const u = x / W; const env = Math.sin(Math.PI * u) ** 1.6; // pinned flat at both ends
+        const y = mid + A * env * (Math.sin(2 * Math.PI * f * u - t * v + ph) * 0.8 + Math.sin(2 * Math.PI * f * 2.3 * u + t * v * 0.7 + ph) * 0.2);
+        x ? g.lineTo(x, y) : g.moveTo(x, y);
+      }
+      g.stroke();
+    });
+    g.globalAlpha = 1;
+    c.t0 ??= now;
+    const secs = Math.floor((now - c.t0) / 1000);
+    if (secs >= 2 && c.nextElementSibling) c.nextElementSibling.textContent = `Thinking · ${secs}s`;
+  }
   function draw(c, now, ink, signal) {
+    if (c.classList.contains('wave')) return wave(c, now, ink, signal);
     const size = c.clientWidth; const dpr = devicePixelRatio || 1;
     if (c.width !== Math.round(size * dpr)) c.width = c.height = Math.round(size * dpr);
     const hero = c.classList.contains('hero');

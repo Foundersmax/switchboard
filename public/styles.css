@@ -199,6 +199,8 @@ kbd { font: 11px var(--mono); color: var(--muted); border: 1px solid var(--line-
 .thinking { display: inline-flex; align-items: center; gap: 12px; padding: 2px 0; }
 .orb { width: 44px; height: 44px; flex: none; filter: drop-shadow(0 0 8px color-mix(in srgb, var(--text) 30%, transparent)); }
 .lane .orb { width: 32px; height: 32px; }
+.orb.wave { width: 96px; height: 32px; filter: drop-shadow(0 0 6px color-mix(in srgb, var(--signal) 35%, transparent)); }
+.lane .orb.wave { width: 72px; height: 26px; }
 .think-text { font-size: 13.5px; font-variant-numeric: tabular-nums; color: transparent; -webkit-background-clip: text; background-clip: text;
   background-image: linear-gradient(90deg, var(--muted) 0 35%, var(--signal) 50%, var(--muted) 65% 100%); background-size: 300% 100%; animation: shimmer 1.8s linear infinite; }
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
