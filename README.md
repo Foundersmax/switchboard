@@ -24,6 +24,7 @@ It runs with no keys: providers without a key give clearly labelled demo replies
 - **Chat search.** Search every chat by title or by anything said in it; matches are highlighted with a snippet.
 - **Chat menu.** Rename, pin to the top, export as Markdown, or delete any chat from the sidebar.
 - **Installable.** Add it to a home screen or dock and it runs in its own window. Offline it still opens, says so, and reconnects by itself.
+- **Accessible.** Every screen passes an automated WCAG audit (axe) in light and dark; everything works from the keyboard, menus included; screen readers hear when an answer finishes; motion is off for people who ask for less.
 - **Share links.** A read-only link to a chat, frozen at the moment you share it; update it or turn it off any time. Attachments show by name only.
 - **Account controls.** Change password (signs out other devices), export everything as JSON, or delete the account, which cancels any paid plan in Stripe first.
 - **Forgot password.** Emailed reset link that works once, for an hour, and signs out every other device. The reply is the same whether or not an account exists.

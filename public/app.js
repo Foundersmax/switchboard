@@ -169,11 +169,11 @@ function chatMenu(row, c) {
     loadConversations();
   }, true);
   row.append(pop);
-  setTimeout(() => document.addEventListener('click', () => pop.remove(), { once: true }));
+  menuKeys(pop, row.querySelector('.more'));
 }
 
 function renameChat(row, c) {
-  const span = row.querySelector('.conv-text span');
+  const span = row.querySelector('.conv-text');
   const input = Object.assign(document.createElement('input'), { className: 'rename', value: c.title, maxLength: 120 });
   span.replaceWith(input); input.focus(); input.select();
   let done = false;
@@ -212,7 +212,7 @@ async function loadConversations() {
   for (const c of state.conversations) {
     if (!q && pinned.length && c === list.find((x) => !x.pinned)) nav.append(el('<div class="label">Recent</div>'));
     else if (!q && !pinned.length && c === list[0]) nav.append(el('<div class="label">Recent</div>'));
-    const row = el(`<div class="conv ${c.id === state.conversationId ? 'on' : ''}"><div class="conv-text"><span>${c.pinned && q ? '📌 ' : ''}${highlight(c.title, q)}</span>${c.snippet ? `<small>${highlight(c.snippet, q)}</small>` : ''}</div><button class="more" title="More" aria-label="Chat options">⋯</button></div>`);
+    const row = el(`<div class="conv ${c.id === state.conversationId ? 'on' : ''}"><button class="conv-text"${c.id === state.conversationId ? ' aria-current="page"' : ''}><span>${c.pinned && q ? '📌 ' : ''}${highlight(c.title, q)}</span>${c.snippet ? `<small>${highlight(c.snippet, q)}</small>` : ''}</button><button class="more" title="More" aria-label="Options for ${esc(c.title)}" aria-haspopup="menu">⋯</button></div>`);
     row.onclick = () => openConversation(c.id);
     row.querySelector('.more').onclick = (e) => { e.stopPropagation(); chatMenu(row, c); };
     nav.append(row);
@@ -384,7 +384,25 @@ function retryMenu(anchor, node) {
     pop.append(b);
   }
   anchor.after(pop);
-  setTimeout(() => document.addEventListener('click', () => pop.remove(), { once: true }));
+  menuKeys(pop, anchor);
+}
+
+/** Pop-up menus: focus the first item, arrows move, Escape or a click elsewhere closes and returns focus. */
+function menuKeys(pop, opener) {
+  pop.setAttribute('role', 'menu');
+  const items = [...pop.querySelectorAll('button')];
+  items.forEach((b) => b.setAttribute('role', 'menuitem'));
+  items[0]?.focus();
+  const close = (refocus) => { pop.remove(); document.removeEventListener('click', outside); if (refocus) opener?.focus(); };
+  const outside = () => close(false);
+  setTimeout(() => document.addEventListener('click', outside, { once: true }));
+  pop.addEventListener('keydown', (e) => {
+    const i = items.indexOf(document.activeElement);
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+    else if (e.key === 'Tab') close(false);
+  });
 }
 
 function setWho(node, model, why, credits) {
@@ -476,6 +494,7 @@ async function send(text, retry, edit, again) {
         ai.querySelector('.cost').textContent = `${plural(ev.credits, 'credit')} · ${plural(total, 'token')}${ev.cacheRead ? ` · ${fmt(ev.cacheRead)} cached` : ''}`;
         state.me.credits = ev.balance; renderAccount();
         if (ev.cutOff) notice(ai, `${esc(ev.cutOff)}. What arrived is saved.`);
+        $('#sr-status').textContent = `${ai.querySelector('.who b').textContent} answered.`;
       } else if (ev.type === 'error') {
         failed = true; body.innerHTML = '';
         ai.classList.add('failed'); if (ai.querySelector('.who b').textContent === 'Routing…') ai.querySelector('.who').hidden = true; ai.querySelector('.notices').append(errorNotice(ev, ai, userNode)); scrollDown(true);
