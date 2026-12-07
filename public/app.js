@@ -63,46 +63,58 @@ async function stream(path, body, onEvent, signal) {
 // --- Helpers -----------------------------------------------------------------
 
 // While a model thinks: a wireframe sphere that turns and breathes, drawn in the text colour.
+// The same mesh, larger and denser, is the hero on the sign-in and empty screens; it leans toward the cursor.
 const THINKING = '<span class="thinking"><canvas class="orb" aria-hidden="true"></canvas><span class="think-text">Thinking</span></span>';
 const orb = (() => {
-  const N = 80; const pts = []; const links = [];
-  for (let i = 0; i < N; i++) { // evenly spread points (Fibonacci sphere)
-    const y = 1 - (2 * (i + 0.5)) / N; const r = Math.sqrt(1 - y * y); const a = i * Math.PI * (3 - Math.sqrt(5));
-    pts.push([Math.cos(a) * r, y, Math.sin(a) * r]);
+  const meshes = {};
+  function mesh(N) {
+    if (meshes[N]) return meshes[N];
+    const pts = []; const links = [];
+    for (let i = 0; i < N; i++) { // evenly spread points (Fibonacci sphere)
+      const y = 1 - (2 * (i + 0.5)) / N; const r = Math.sqrt(1 - y * y); const a = i * Math.PI * (3 - Math.sqrt(5));
+      pts.push([Math.cos(a) * r, y, Math.sin(a) * r]);
+    }
+    const d2 = (p, q) => (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2;
+    pts.forEach((p, i) => pts.map((q, j) => [j, d2(p, q)]).filter(([j]) => j > i).sort((x, y) => x[1] - y[1]).slice(0, 3).forEach(([j]) => links.push([i, j])));
+    return (meshes[N] = { pts, links });
   }
-  const d2 = (p, q) => (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2;
-  pts.forEach((p, i) => pts.map((q, j) => [j, d2(p, q)]).filter(([j]) => j > i).sort((x, y) => x[1] - y[1]).slice(0, 3).forEach(([j]) => links.push([i, j])));
   const still = matchMedia('(prefers-reduced-motion: reduce)');
+  const tilt = { x: 0, y: 0, tx: 0, ty: 0 };
+  addEventListener('pointermove', (e) => { tilt.tx = (e.clientX / innerWidth - 0.5) * 1.2; tilt.ty = (e.clientY / innerHeight - 0.5) * 1.2; }, { passive: true });
   let running = false;
   function draw(c, now, ink) {
     const size = c.clientWidth; const dpr = devicePixelRatio || 1;
-    if (!size) return;
     if (c.width !== Math.round(size * dpr)) c.width = c.height = Math.round(size * dpr);
+    const hero = c.classList.contains('hero');
+    const { pts, links } = mesh(hero ? 260 : 80);
     const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, size, size);
-    const t = now / 1000; const h = size / 2; const R = size * 0.36;
-    const ca = Math.cos(t * 0.9); const sa = Math.sin(t * 0.9); const cb = Math.cos(t * 0.55 + 0.6); const sb = Math.sin(t * 0.55 + 0.6);
+    const t = now / 1000 * (hero ? 0.35 : 1); const h = size / 2; const R = size * (hero ? 0.4 : 0.36);
+    const A = t * 0.9 + (hero ? tilt.x : 0); const B = t * 0.55 + 0.6 + (hero ? tilt.y : 0);
+    const ca = Math.cos(A); const sa = Math.sin(A); const cb = Math.cos(B); const sb = Math.sin(B);
     const P = pts.map(([x, y, z], i) => {
-      const k = 1 + 0.13 * Math.sin(t * 2.4 + i * 1.7) * Math.sin(t * 0.8 + y * 3); // the mesh breathes unevenly
+      const k = 1 + (hero ? 0.07 : 0.13) * Math.sin(t * 2.4 + i * 1.7) * Math.sin(t * 0.8 + y * 3); // the mesh breathes unevenly
       x *= k; y *= k; z *= k;
       const X = x * ca + z * sa; const Z1 = -x * sa + z * ca;
       const Y = y * cb - Z1 * sb; const Z = y * sb + Z1 * cb;
       return [h + X * R, h + Y * R, Math.max(-1, Math.min(1, Z))];
     });
-    g.strokeStyle = g.fillStyle = ink; g.lineWidth = 0.6;
+    g.strokeStyle = g.fillStyle = ink; g.lineWidth = hero ? 0.5 : 0.6;
     for (const [i, j] of links) {
-      g.globalAlpha = 0.08 + 0.4 * ((P[i][2] + P[j][2]) / 2 + 1) / 2;
+      g.globalAlpha = 0.04 + 0.4 * (((P[i][2] + P[j][2]) / 2 + 1) / 2) ** 2;
       g.beginPath(); g.moveTo(P[i][0], P[i][1]); g.lineTo(P[j][0], P[j][1]); g.stroke();
     }
-    for (const [x, y, z] of P) { g.globalAlpha = 0.2 + 0.8 * (z + 1) / 2; g.beginPath(); g.arc(x, y, 0.5 + 0.9 * (z + 1) / 2, 0, 7); g.fill(); }
+    for (const [x, y, z] of P) { g.globalAlpha = 0.15 + 0.85 * (z + 1) / 2; g.beginPath(); g.arc(x, y, 0.4 + (hero ? 1.1 : 0.9) * (z + 1) / 2, 0, 7); g.fill(); }
     g.globalAlpha = 1;
+    if (hero) return;
     // After a couple of seconds, say how long it has been thinking.
     c.t0 ??= now;
     const secs = Math.floor((now - c.t0) / 1000);
     if (secs >= 2 && c.nextElementSibling) c.nextElementSibling.textContent = `Thinking · ${secs}s`;
   }
   function frame(now) {
-    const list = document.querySelectorAll('canvas.orb');
+    const list = [...document.querySelectorAll('canvas.orb')].filter((c) => c.clientWidth && c.offsetParent);
     if (!list.length) { running = false; return; }
+    tilt.x += (tilt.tx - tilt.x) * 0.04; tilt.y += (tilt.ty - tilt.y) * 0.04;
     const ink = getComputedStyle(document.body).color;
     for (const c of list) draw(c, now, ink);
     if (still.matches) { running = false; return; }
@@ -110,6 +122,14 @@ const orb = (() => {
   }
   return () => { if (!running) { running = true; requestAnimationFrame(frame); } };
 })();
+
+// Starter cards light up where the pointer is.
+addEventListener('pointermove', (e) => {
+  const t = e.target.closest?.('.starters button');
+  if (!t) return;
+  const r = t.getBoundingClientRect();
+  t.style.setProperty('--mx', `${e.clientX - r.left}px`); t.style.setProperty('--my', `${e.clientY - r.top}px`);
+}, { passive: true });
 
 const modelById = (id) => state.models.find((m) => m.id === id);
 const color = (provider) => PROVIDERS[provider]?.color ?? '#888';
@@ -271,7 +291,7 @@ async function loadConversations() {
 function newChat() {
   stopStreaming();
   state.conversationId = null;
-  $('#messages').innerHTML = ''; $('#empty').hidden = false;
+  $('#messages').innerHTML = ''; $('#empty').hidden = false; orb();
   setView('chat'); loadConversations(); $('#input').focus();
   $('#app').classList.remove('nav-open');
 }
@@ -867,7 +887,7 @@ async function boot() {
   const { models, plans } = await api('/api/models');
   state.models = models; state.plans = plans;
   if (state.model !== 'auto' && !modelById(state.model)?.allowed) state.model = 'auto';
-  $('#auth').hidden = true; $('#app').hidden = false;
+  $('#auth').hidden = true; $('#app').hidden = false; orb();
   $('#demo-tag').hidden = models.every((m) => m.live || !m.enabled);
   renderAccount(); renderPill(); await loadConversations();
   const up = new URLSearchParams(location.search).get('upgraded');
@@ -896,11 +916,11 @@ function unreachable() {
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
 (async () => {
-  if (resetToken) { $('#auth').hidden = false; return; } // a reset link always shows the reset form
+  if (resetToken) { $('#auth').hidden = false; orb(); return; } // a reset link always shows the reset form
   try { state.me = await api('/api/me'); }
   catch (e) { if (!e.status || e.status >= 500) return unreachable(); }
   if (!state.me) {
-    $('#auth').hidden = false;
+    $('#auth').hidden = false; orb();
     if (sessionStorage.sbExpired) { delete sessionStorage.sbExpired; setMode('login'); $('#auth-error').textContent = 'Your session ended. Sign in again.'; }
   } else {
     try { await boot(); } catch { return unreachable(); }

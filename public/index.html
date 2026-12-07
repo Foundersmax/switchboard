@@ -16,6 +16,7 @@
   <!-- Sign in -->
   <main id="auth" class="auth" hidden>
     <div class="auth-card">
+      <canvas class="orb hero" aria-hidden="true"></canvas>
       <div class="brand big"><span class="logo"></span>Switchboard</div>
       <h1>Every frontier model.<br>One subscription.</h1>
       <p class="muted">Claude, GPT, Gemini, Grok and more. Switch on any message, let Auto pick the best one, or race them side by side.</p>
@@ -67,6 +68,7 @@
       <section id="chat-view" class="view">
         <div id="messages" class="messages" role="region" aria-label="Conversation"></div>
         <div id="empty" class="empty">
+          <canvas class="orb hero" aria-hidden="true"></canvas>
           <h2>What do you want to work on?</h2>
           <div class="starters">
             <button>Refactor this function to be async and add error handling</button>
