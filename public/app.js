@@ -62,6 +62,55 @@ async function stream(path, body, onEvent, signal) {
 
 // --- Helpers -----------------------------------------------------------------
 
+// While a model thinks: a wireframe sphere that turns and breathes, drawn in the text colour.
+const THINKING = '<span class="thinking"><canvas class="orb" aria-hidden="true"></canvas><span class="think-text">Thinking</span></span>';
+const orb = (() => {
+  const N = 80; const pts = []; const links = [];
+  for (let i = 0; i < N; i++) { // evenly spread points (Fibonacci sphere)
+    const y = 1 - (2 * (i + 0.5)) / N; const r = Math.sqrt(1 - y * y); const a = i * Math.PI * (3 - Math.sqrt(5));
+    pts.push([Math.cos(a) * r, y, Math.sin(a) * r]);
+  }
+  const d2 = (p, q) => (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2;
+  pts.forEach((p, i) => pts.map((q, j) => [j, d2(p, q)]).filter(([j]) => j > i).sort((x, y) => x[1] - y[1]).slice(0, 3).forEach(([j]) => links.push([i, j])));
+  const still = matchMedia('(prefers-reduced-motion: reduce)');
+  let running = false;
+  function draw(c, now, ink) {
+    const size = c.clientWidth; const dpr = devicePixelRatio || 1;
+    if (!size) return;
+    if (c.width !== Math.round(size * dpr)) c.width = c.height = Math.round(size * dpr);
+    const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, size, size);
+    const t = now / 1000; const h = size / 2; const R = size * 0.36;
+    const ca = Math.cos(t * 0.9); const sa = Math.sin(t * 0.9); const cb = Math.cos(t * 0.55 + 0.6); const sb = Math.sin(t * 0.55 + 0.6);
+    const P = pts.map(([x, y, z], i) => {
+      const k = 1 + 0.13 * Math.sin(t * 2.4 + i * 1.7) * Math.sin(t * 0.8 + y * 3); // the mesh breathes unevenly
+      x *= k; y *= k; z *= k;
+      const X = x * ca + z * sa; const Z1 = -x * sa + z * ca;
+      const Y = y * cb - Z1 * sb; const Z = y * sb + Z1 * cb;
+      return [h + X * R, h + Y * R, Math.max(-1, Math.min(1, Z))];
+    });
+    g.strokeStyle = g.fillStyle = ink; g.lineWidth = 0.6;
+    for (const [i, j] of links) {
+      g.globalAlpha = 0.08 + 0.4 * ((P[i][2] + P[j][2]) / 2 + 1) / 2;
+      g.beginPath(); g.moveTo(P[i][0], P[i][1]); g.lineTo(P[j][0], P[j][1]); g.stroke();
+    }
+    for (const [x, y, z] of P) { g.globalAlpha = 0.2 + 0.8 * (z + 1) / 2; g.beginPath(); g.arc(x, y, 0.5 + 0.9 * (z + 1) / 2, 0, 7); g.fill(); }
+    g.globalAlpha = 1;
+    // After a couple of seconds, say how long it has been thinking.
+    c.t0 ??= now;
+    const secs = Math.floor((now - c.t0) / 1000);
+    if (secs >= 2 && c.nextElementSibling) c.nextElementSibling.textContent = `Thinking · ${secs}s`;
+  }
+  function frame(now) {
+    const list = document.querySelectorAll('canvas.orb');
+    if (!list.length) { running = false; return; }
+    const ink = getComputedStyle(document.body).color;
+    for (const c of list) draw(c, now, ink);
+    if (still.matches) { running = false; return; }
+    requestAnimationFrame(frame);
+  }
+  return () => { if (!running) { running = true; requestAnimationFrame(frame); } };
+})();
+
 const modelById = (id) => state.models.find((m) => m.id === id);
 const color = (provider) => PROVIDERS[provider]?.color ?? '#888';
 const fmt = (n) => Number(n || 0).toLocaleString();
@@ -363,11 +412,11 @@ function editMessage(node) {
 
 function addAI() {
   const node = el(`<div class="msg ai"><div class="who"><span class="badge-dot"></span><b>Routing…</b><span class="why"></span><span class="cost"></span></div>
-    <div class="notices"></div><div class="body"><span class="thinking"><i></i><i></i><i></i></span></div>
+    <div class="notices"></div><div class="body">${THINKING}</div>
     <div class="actions"><button data-a="copy">Copy</button><button data-a="retry">Retry with… ▾</button></div></div>`);
   node.querySelector('[data-a=copy]').onclick = () => { navigator.clipboard.writeText(node.raw || ''); toast('Copied'); };
   node.querySelector('[data-a=retry]').onclick = (e) => retryMenu(e.currentTarget, node);
-  $('#messages').append(node);
+  $('#messages').append(node); orb();
   return node;
 }
 
@@ -573,8 +622,8 @@ async function runCompare(text) {
   const t0 = performance.now();
   const L = ids.map((id) => {
     const m = modelById(id);
-    const node = el(`<div class="lane"><div class="lane-head"><span class="badge-dot" style="background:${color(m.provider)}"></span><span class="lname">${esc(m.label)}</span><span class="stats">waiting…</span></div><div class="notices"></div><div class="body"><span class="thinking"><i></i><i></i><i></i></span></div></div>`);
-    lanes.append(node);
+    const node = el(`<div class="lane"><div class="lane-head"><span class="badge-dot" style="background:${color(m.provider)}"></span><span class="lname">${esc(m.label)}</span><span class="stats">waiting…</span></div><div class="notices"></div><div class="body">${THINKING}</div></div>`);
+    lanes.append(node); orb();
     return { node, raw: '', first: 0, done: 0 };
   });
   const ac = new AbortController(); state.streaming = ac; setSending(true);
