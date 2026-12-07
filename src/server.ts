@@ -375,6 +375,22 @@ export function createApp(opts: AppOptions = {}) {
       res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8', 'content-disposition': `attachment; filename="${name}.md"`, 'cache-control': 'no-store' });
       res.end(parts.join('\n\n') + '\n');
     },
+    // Start a new chat from any point in this one: everything up to that message is copied, nothing is re-run.
+    'POST /api/conversations/:id/branch': async (req, res, [id]) => {
+      const u = authed(req); const c = ownConversation(u, Number(id)); const b = await parse(req);
+      const upto = Number(b.messageId);
+      if (!db.prepare('SELECT 1 FROM messages WHERE id = ? AND conversation_id = ? AND hidden = 0').get(upto, c.id)) throw new HttpError(400, 'That message is no longer in this chat.');
+      const now = Date.now();
+      db.exec('BEGIN');
+      try {
+        const copy = Number(db.prepare('INSERT INTO conversations (user_id, title, created, updated) VALUES (?, ?, ?, ?)').run(u.id, `${c.title} · branch`.slice(0, 120), now, now).lastInsertRowid);
+        db.prepare(`INSERT INTO messages (conversation_id, role, content, images, files, model, route, input_tokens, output_tokens, credits, created)
+          SELECT ?, role, content, images, files, model, route, input_tokens, output_tokens, credits, created FROM messages
+          WHERE conversation_id = ? AND id <= ? AND hidden = 0 ORDER BY id`).run(copy, c.id, upto);
+        db.exec('COMMIT');
+        json(res, 200, { id: copy });
+      } catch (e) { db.exec('ROLLBACK'); throw e; }
+    },
     // Show another of the kept answers to the latest turn; the chat continues from the one shown.
     'POST /api/conversations/:id/variant': async (req, res, [id]) => {
       const u = authed(req); const c = ownConversation(u, Number(id)); const b = await parse(req);

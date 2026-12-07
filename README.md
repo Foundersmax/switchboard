@@ -13,6 +13,7 @@ It runs with no keys: providers without a key give clearly labelled demo replies
 
 ## What it does
 
+- **Branch.** Start a new chat from any answer: everything up to it is copied (free, nothing re-runs), so you can try another direction or model without touching the original.
 - **Retry and edit.** Rerun the latest answer on any model and keep every attempt: ‹ › flips between them (up to 8), and the chat carries on from the one shown. Or edit an earlier message and resend it; the thread is rewritten from that point, and only once the new answer arrives.
 - **One thread, any model.** History is stored in a provider-neutral format, so a conversation can move from Claude to Gemini to Grok on any turn. Each turn is fitted to the model it goes to: the oldest turns are left out when a thread outgrows its context window, and earlier images are described rather than sent to a model without vision. The user is told either way.
 - **Auto routing.** A fast, local classifier reads each message (code, reasoning, writing, research, creative, long context, images, quick question) and scores every model the user's plan allows. *Best / Balanced / Fast* sets the quality-vs-cost trade-off. The composer shows which model Auto will use as you type.

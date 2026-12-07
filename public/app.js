@@ -367,7 +367,7 @@ async function openConversation(id) {
       const ai = addAI();
       const model = modelById(m.model);
       setWho(ai, model ?? { label: m.model, provider: '' }, m.route, m.credits);
-      ai.querySelector('.body').innerHTML = md(m.content); ai.raw = m.content;
+      ai.querySelector('.body').innerHTML = md(m.content); ai.raw = m.content; ai.dataset.id = m.id;
       if (m.variants) setVariants(ai, m.variants);
     }
   }
@@ -494,10 +494,11 @@ function editMessage(node) {
 function addAI() {
   const node = el(`<div class="msg ai"><div class="who"><span class="badge-dot"></span><b>Routing…</b><span class="why"></span><span class="cost"></span></div>
     <div class="notices"></div><div class="body">${THINKING}</div>
-    <div class="actions"><span class="variants" hidden><button data-v="-1" aria-label="Previous answer">‹</button><span class="vpos" aria-live="polite"></span><button data-v="1" aria-label="Next answer">›</button></span><button data-a="copy">Copy</button><button data-a="retry">Retry with… ▾</button></div></div>`);
+    <div class="actions"><span class="variants" hidden><button data-v="-1" aria-label="Previous answer">‹</button><span class="vpos" aria-live="polite"></span><button data-v="1" aria-label="Next answer">›</button></span><button data-a="copy">Copy</button><button data-a="retry">Retry with… ▾</button><button data-a="branch" title="Start a new chat from this answer">Branch</button></div></div>`);
   node.querySelector('[data-a=copy]').onclick = () => { navigator.clipboard.writeText(node.raw || ''); toast('Copied'); };
   node.querySelector('[data-a=retry]').onclick = (e) => retryMenu(e.currentTarget, node);
   for (const b of node.querySelectorAll('[data-v]')) b.onclick = () => switchVariant(node, Number(b.dataset.v));
+  node.querySelector('[data-a=branch]').onclick = () => branchFrom(node);
   $('#messages').append(node); orb();
   return node;
 }
@@ -512,6 +513,16 @@ function setVariants(node, v) {
   box.querySelector('[data-v="-1"]').disabled = v.index === 0;
   box.querySelector('[data-v="1"]').disabled = v.index === v.ids.length - 1;
 }
+// A new chat that starts with everything up to this answer; the original stays as it is.
+async function branchFrom(node) {
+  if (state.streaming) return toast('Wait for the current answer to finish.');
+  if (!node.dataset.id) return toast('This answer is still being saved.');
+  try {
+    const { id } = await api(`/api/conversations/${state.conversationId}/branch`, { messageId: Number(node.dataset.id) });
+    await openConversation(id); input.focus();
+    toast('Branched into a new chat. The original is unchanged.');
+  } catch (err) { toast(err.message); }
+}
 async function switchVariant(node, by) {
   const v = node.variants; if (!v || state.streaming) return;
   const id = v.ids[v.index + by]; if (!id) return;
@@ -519,7 +530,7 @@ async function switchVariant(node, by) {
     const m = await api(`/api/conversations/${state.conversationId}/variant`, { id });
     setWho(node, modelById(m.model) ?? { label: m.model, provider: '' }, m.route, m.credits);
     node.querySelector('.notices').innerHTML = '';
-    node.querySelector('.body').innerHTML = md(m.content); node.raw = m.content;
+    node.querySelector('.body').innerHTML = md(m.content); node.raw = m.content; node.dataset.id = m.id;
     setVariants(node, m.variants);
   } catch (err) { toast(err.message); }
 }
@@ -642,6 +653,7 @@ async function send(text, retry, edit, again) {
       else if (ev.type === 'done') {
         ok = true;
         if (ev.userMessageId && userNode) userNode.dataset.id = ev.userMessageId;
+        if (ev.assistantMessageId) ai.dataset.id = ev.assistantMessageId;
         if (edit) loadConversations();
         const total = ev.input + ev.cacheRead + ev.cacheWrite + ev.output;
         ai.querySelector('.cost').textContent = `${plural(ev.credits, 'credit')} · ${plural(total, 'token')}${ev.cacheRead ? ` · ${fmt(ev.cacheRead)} cached` : ''}`;
