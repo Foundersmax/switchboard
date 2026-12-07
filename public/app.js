@@ -420,6 +420,14 @@ function resendWith(model, ai, userNode) {
   send(userNode?.raw ?? '', null, null, { userNode, payload });
 }
 
+/** What was left out so the conversation fits the model. */
+function fitNote(ev) {
+  const parts = [];
+  if (ev.dropped) parts.push(`${ev.dropped === 1 ? 'the oldest message' : `the ${fmt(ev.dropped)} oldest messages`} to fit its context window`);
+  if (ev.imagesHidden) parts.push(`${ev.imagesHidden === 1 ? 'an earlier image' : 'earlier images'}, which it can't see`);
+  return `${esc(ev.label)} didn't get ${parts.join(', or ')}.`;
+}
+
 function notice(node, html, bad) { node.querySelector('.notices').append(el(`<div class="notice ${bad ? 'bad' : ''}">${html}</div>`)); }
 
 let stickToBottom = true;
@@ -456,8 +464,9 @@ async function send(text, retry, edit, again) {
     ai.payload = payload;
     await stream('/api/chat', payload, (ev) => {
       if (ev.type === 'conversation') { if (!state.conversationId) { state.conversationId = ev.id; loadConversations(); } }
-      else if (ev.type === 'route') setWho(ai, { label: ev.label, provider: ev.provider }, ev.auto || ev.reason.startsWith('failover') ? ev.reason : '');
+      else if (ev.type === 'route') setWho(ai, { label: ev.label, provider: ev.provider }, ev.reason !== 'your pick' ? ev.reason : '');
       else if (ev.type === 'failover') notice(ai, `${esc(ev.from)} is unavailable right now, so ${esc(ev.to)} picked this up.`);
+      else if (ev.type === 'fit') notice(ai, fitNote(ev));
       else if (ev.type === 'text') { raw += ev.text; frame ||= requestAnimationFrame(paint); }
       else if (ev.type === 'done') {
         ok = true;
@@ -563,6 +572,7 @@ async function runCompare(text) {
         lane.raw += ev.text; body.innerHTML = md(lane.raw);
         stats.textContent = `first token ${secs(lane.first)}`;
       } else if (ev.type === 'route' && ev.reason.startsWith('failover')) lane.node.querySelector('.lname').textContent = ev.label;
+      else if (ev.type === 'fit') lane.node.querySelector('.notices').append(el(`<div class="notice">${fitNote(ev)}</div>`));
       else if (ev.type === 'failover') lane.node.querySelector('.notices').append(el(`<div class="notice">${esc(ev.from)} unavailable, using ${esc(ev.to)}</div>`));
       else if (ev.type === 'done') {
         lane.done = performance.now() - t0;

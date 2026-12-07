@@ -28,3 +28,30 @@ test('images exclude text-only models; huge prompts exclude small contexts', () 
   assert.ok(rank(catalog, classify(one('what is this?', true))).every((m) => m.vision));
   assert.ok(rank(catalog, classify(one('x'.repeat(1_000_000)))).every((m) => m.context >= 300_000));
 });
+
+test('fit drops the oldest turns to fit a window, keeping the thread opening on a user turn', async () => {
+  const { fit } = await import('../src/router.ts');
+  const model = { ...catalog.find((m) => m.id === 'deepseek-chat')!, context: 10_000 };
+  const big = 'x'.repeat(12_000); // ~3,000 tokens
+  const msgs = [
+    { role: 'user' as const, content: big }, { role: 'assistant' as const, content: big },
+    { role: 'user' as const, content: big }, { role: 'assistant' as const, content: big },
+    { role: 'user' as const, content: 'latest' },
+  ];
+  const r = fit(model, msgs, 1000) as any; // budget 8,000
+  assert.equal(r.dropped, 2);
+  assert.equal(r.messages[0].role, 'user');
+  assert.equal(r.messages.at(-1).content, 'latest');
+  assert.match((fit(model, [{ role: 'user', content: 'y'.repeat(40_000) }], 1000) as any).error, /too long for DeepSeek/);
+});
+
+test('fit hides earlier images from a model without vision, and refuses new ones', async () => {
+  const { fit } = await import('../src/router.ts');
+  const model = catalog.find((m) => m.id === 'deepseek-chat')!;
+  const img = { mediaType: 'image/png', data: 'AAAA' };
+  const r = fit(model, [{ role: 'user', content: 'look', images: [img] }, { role: 'assistant', content: 'a cat' }, { role: 'user', content: 'and?' }], 1000) as any;
+  assert.equal(r.imagesHidden, 1);
+  assert.equal(r.messages[0].images, undefined);
+  assert.match(r.messages[0].content, /can't be shown to this model/);
+  assert.match((fit(model, [{ role: 'user', content: 'look', images: [img] }], 1000) as any).error, /can't see images/);
+});

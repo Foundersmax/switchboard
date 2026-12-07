@@ -117,3 +117,24 @@ test('an answer that stalls partway is kept, billed and flagged', async () => {
   assert.match(done.cutOff, /stopped partway: timed out/);
   assert.ok(done.credits >= 1);
 });
+
+test('a thread too long for the chosen model is trimmed to fit, and the user is told', async () => {
+  const seen: number[] = [];
+  const spy: Provider = { id: 'deepseek', async *stream(req) { seen.push(req.messages.length); yield { type: 'text', text: 'ok' }; } };
+  const { ctx, user } = setup([spy]);
+  const chunk = 'word '.repeat(40_000); // ~50k tokens a turn: 8 turns overflow a 128k window
+  const long = Array.from({ length: 8 }, (_, i) => ({ role: (i % 2 ? 'assistant' : 'user') as 'user' | 'assistant', content: chunk }));
+  const events = await collect(run(ctx, { user, model: 'deepseek-chat', messages: [...long, { role: 'user', content: 'sum it up' }] }));
+  const f = events.find((e) => e.type === 'fit') as any;
+  assert.ok(f.dropped > 0);
+  assert.equal(seen[0], 9 - f.dropped);
+  assert.equal(events.at(-1)!.type, 'done');
+});
+
+test('a new image sent to a model without vision goes to one that can see it', async () => {
+  const { ctx, user } = setup();
+  const events = await collect(run(ctx, { user, model: 'deepseek-chat', messages: [{ role: 'user', content: 'what is this?', images: [{ mediaType: 'image/png', data: 'AAAA' }] }] }));
+  const r = events.find((e) => e.type === 'route') as any;
+  assert.notEqual(r.model, 'deepseek-chat');
+  assert.equal(r.reason, "DeepSeek can't see images");
+});

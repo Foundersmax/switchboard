@@ -19,12 +19,39 @@ export const estimateTokens = (msgs: Msg[]) =>
   msgs.reduce((n, m) => n + Math.ceil(m.content.length / 4) + (m.images?.length ?? 0) * 1500
     + (m.files ?? []).reduce((t, f) => t + attachmentTokens(f), 0), 0);
 
+export interface Fit { messages: Msg[]; dropped: number; imagesHidden: number }
+
+/**
+ * Shape a conversation for one model: hide earlier images from a model without
+ * vision, then drop the oldest turns until it fits the context window with room
+ * for the answer. Returns why not, when even the newest message can't be sent.
+ */
+export function fit(model: Model, messages: Msg[], reserve: number): Fit | { error: string } {
+  const last = messages.at(-1);
+  if (last?.images?.length && !model.vision) return { error: `${model.label} can't see images. Pick a model with vision, or use Auto.` };
+  let imagesHidden = 0;
+  const msgs = model.vision ? messages : messages.map((m) => {
+    if (!m.images?.length) return m;
+    imagesHidden += m.images.length;
+    return { ...m, images: undefined, content: `${m.content}\n\n[${m.images.length === 1 ? 'An image' : `${m.images.length} images`} shared here can't be shown to this model.]` };
+  });
+  const budget = Math.floor(model.context * 0.9) - reserve;
+  const sizes = msgs.map((m) => estimateTokens([m]));
+  let total = sizes.reduce((a, b) => a + b, 0);
+  let start = 0;
+  // Drop whole turns from the front; the thread must still open with a user message.
+  while (start < msgs.length - 1 && (total > budget || msgs[start].role !== 'user')) total -= sizes[start++];
+  if (total > budget) return { error: `That message is too long for ${model.label}. Shorten it, attach less, or pick a model with a larger context window.` };
+  return { messages: msgs.slice(start), dropped: start, imagesHidden };
+}
+
 /** Cheap, deterministic intent detection: no extra model call, no latency. */
 export function classify(messages: Msg[]): Intent {
   const last = messages.at(-1);
   const text = last?.content ?? '';
   const tokens = estimateTokens(messages);
-  const needsVision = messages.some((m) => m.images?.length);
+  // Earlier images can be left out for a model without vision; only new ones need it.
+  const needsVision = !!last?.images?.length;
   let skill: Skill = 'writing';
   if (tokens > 150_000) skill = 'long';
   else {
@@ -66,7 +93,9 @@ const LABEL: Record<Skill, string> = {
 
 export function route(models: Model[], messages: Msg[], priority: Priority = 'balanced'): Route | null {
   const intent = classify(messages);
-  const ranked = rank(models, intent, priority);
+  let ranked = rank(models, intent, priority);
+  // Longer than any window: rank as if only the newest turn counted, since the gateway trims the rest.
+  if (!ranked.length) ranked = rank(models, { ...intent, tokens: estimateTokens(messages.slice(-1)) }, priority);
   if (!ranked.length) return null;
   const docs = messages.at(-1)?.files?.length;
   const extra = intent.needsVision ? ' with images' : docs ? ' with documents' : '';

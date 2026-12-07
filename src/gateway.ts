@@ -7,7 +7,7 @@ import type { Registry } from './providers/index.ts';
 import type { Model, Msg, Tier, Usage } from './types.ts';
 import { ProviderError } from './types.ts';
 import { tierAllows } from './catalog.ts';
-import { classify, estimateTokens, rank, route, type Priority } from './router.ts';
+import { classify, estimateTokens, fit, rank, route, type Priority } from './router.ts';
 import { usageCost, credits, maxCredits } from './billing.ts';
 
 export interface Ctx {
@@ -21,6 +21,7 @@ export interface Turn { user: User; model: string; priority?: Priority; messages
 export type GatewayEvent =
   | { type: 'route'; model: string; label: string; provider: string; auto: boolean; reason: string }
   | { type: 'failover'; from: string; to: string; error: string }
+  | { type: 'fit'; label: string; dropped: number; imagesHidden: number }
   | { type: 'text'; text: string }
   | ({ type: 'done'; model: string; text: string; credits: number; balance: number; cutOff?: string } & Required<Usage>)
   | { type: 'error'; code: 'upgrade' | 'credits' | 'unavailable' | 'provider'; message: string; plan?: Tier; suggest?: { model: string; label: string } };
@@ -78,12 +79,18 @@ export async function* run(ctx: Ctx, turn: Turn): AsyncGenerator<GatewayEvent> {
   const plan = candidates(ctx, turn);
   if ('type' in plan) return yield plan;
 
-  const inputTokens = estimateTokens(turn.messages);
   const balance = () => (ctx.db.prepare('SELECT credits FROM users WHERE id = ?').get(turn.user.id) as any).credits as number;
 
   let why = plan.reason;
   for (let i = 0; i < plan.list.length; i++) {
     const model = plan.list[i];
+    const shaped = fit(model, turn.messages, ctx.maxTokens ?? 8192);
+    if ('error' in shaped) {
+      if (i < plan.list.length - 1) { why = turn.messages.at(-1)?.images?.length && !model.vision ? `${model.label} can't see images` : `too long for ${model.label}`; continue; }
+      return yield { type: 'error', code: 'provider', message: shaped.error };
+    }
+    const messages = shaped.messages;
+    const inputTokens = estimateTokens(messages);
     // Shrink the output cap to what the balance can pay for, never below a useful minimum.
     let maxTokens = ctx.maxTokens ?? 8192;
     while (maxTokens > MIN_OUTPUT && maxCredits(model, inputTokens, maxTokens) > balance()) maxTokens = Math.floor(maxTokens / 2);
@@ -98,12 +105,13 @@ export async function* run(ctx: Ctx, turn: Turn): AsyncGenerator<GatewayEvent> {
     }
 
     yield { type: 'route', model: model.id, label: model.label, provider: model.provider, auto: plan.auto, reason: why };
+    if (shaped.dropped || shaped.imagesHidden) yield { type: 'fit', label: model.label, dropped: shaped.dropped, imagesHidden: shaped.imagesHidden };
     let text = '';
     let cutOff: string | undefined;
     let usage: Usage = { input: 0, output: 0 };
     try {
       const provider = ctx.registry.get(model.provider)!;
-      const events = watched((signal) => provider.stream({ model, system: turn.system ?? ctx.system, messages: turn.messages, maxTokens, signal }), turn.signal, ctx.timeouts ?? TIMEOUTS);
+      const events = watched((signal) => provider.stream({ model, system: turn.system ?? ctx.system, messages, maxTokens, signal }), turn.signal, ctx.timeouts ?? TIMEOUTS);
       for await (const ev of events) {
         if (ev.type === 'text') { text += ev.text; yield ev; }
         else { const { type: _t, ...u } = ev; usage = u; }
