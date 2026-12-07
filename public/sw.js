@@ -1,6 +1,6 @@
 // Network first, so a deploy shows up on the next load; the cached copy is
 // only for when the network is gone. API calls are never cached.
-const CACHE = 'switchboard-v2';
+const CACHE = 'switchboard-v3';
 const SHELL = ['/', '/styles.css', '/app.js', '/md.js', '/manifest.webmanifest', '/icon-192.png', '/fonts/Geist.woff2', '/fonts/GeistMono.woff2'];
 
 self.addEventListener('install', (e) => {

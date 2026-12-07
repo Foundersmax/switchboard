@@ -769,7 +769,7 @@ $('.main').addEventListener('drop', (e) => { e.preventDefault(); addFiles([...e.
 
 // Copy buttons on code blocks.
 document.addEventListener('click', (e) => {
-  if (e.target.matches('pre .copy')) { navigator.clipboard.writeText(e.target.nextElementSibling.textContent); e.target.textContent = 'Copied'; setTimeout(() => (e.target.textContent = 'Copy'), 1200); }
+  if (e.target.matches('.code-head .copy')) { navigator.clipboard.writeText(e.target.closest('.codeblock').querySelector('code').textContent); e.target.textContent = 'Copied'; setTimeout(() => (e.target.textContent = 'Copy'), 1200); }
   if (e.target.matches('[data-close]')) e.target.closest('dialog').close();
 });
 

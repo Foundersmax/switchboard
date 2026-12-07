@@ -33,5 +33,5 @@ if (!res.ok) {
 }
 
 document.addEventListener('click', (e) => {
-  if (e.target.matches('pre .copy')) { navigator.clipboard.writeText(e.target.nextElementSibling.textContent); e.target.textContent = 'Copied'; setTimeout(() => (e.target.textContent = 'Copy'), 1200); }
+  if (e.target.matches('.code-head .copy')) { navigator.clipboard.writeText(e.target.closest('.codeblock').querySelector('code').textContent); e.target.textContent = 'Copied'; setTimeout(() => (e.target.textContent = 'Copy'), 1200); }
 });

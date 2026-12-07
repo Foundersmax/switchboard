@@ -179,10 +179,19 @@ kbd { font: 11px var(--mono); color: var(--muted); border: 1px solid var(--line-
 .body ul, .body ol { margin: 0 0 12px; padding-left: 22px; }
 .body h1, .body h2, .body h3 { font-size: 1.05em; margin: 20px 0 8px; }
 .body code { font: 13px var(--mono); background: var(--hover); padding: 1px 5px; border-radius: 5px; }
-.body pre { background: var(--code); border: 1px solid var(--line); border-radius: var(--r); padding: 14px; overflow-x: auto; position: relative; }
-.body pre code { background: none; padding: 0; }
-.body pre .copy { position: absolute; top: 8px; right: 8px; font-size: 11px; color: var(--muted); border-radius: 6px; padding: 2px 8px; background: var(--hover); opacity: 0; transition: opacity .15s; }
-.body pre:hover .copy { opacity: 1; }
+.codeblock { background: var(--code); border: 1px solid var(--line); border-radius: var(--r); margin: 12px 0; overflow: hidden; }
+.code-head { display: flex; align-items: center; justify-content: space-between; padding: 5px 8px 5px 14px; border-bottom: 1px solid var(--line); font: 11.5px var(--mono); color: var(--muted); letter-spacing: .02em; }
+.code-head .copy { font: inherit; color: var(--muted); border-radius: 6px; padding: 2px 8px; transition: color .15s, background .15s; }
+.code-head .copy:hover { color: var(--text); background: var(--hover); }
+.body pre { margin: 0; padding: 14px; overflow-x: auto; }
+.body pre:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
+.body pre code { background: none; padding: 0; color: var(--text-2); line-height: 1.6; tab-size: 2; }
+/* Monochrome syntax: weight and shade instead of colour. */
+.t-kw { color: var(--text); font-weight: 600; }
+.t-fn, .t-num { color: var(--text); }
+.t-ty { color: var(--text); font-style: italic; }
+.t-str { color: color-mix(in srgb, var(--text) 64%, var(--code)); }
+.t-com { color: var(--muted); font-style: italic; }
 .body a { color: var(--accent-text); }
 .body blockquote { margin: 0 0 12px; padding-left: 12px; border-left: 3px solid var(--line-2); color: var(--text-2); }
 .cursor::after { content: "▍"; color: var(--accent-text); animation: blink 1s steps(2) infinite; margin-left: 1px; }
