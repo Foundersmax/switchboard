@@ -6,7 +6,7 @@
   color-scheme: dark;
   --bg: #000; --panel: #0a0a0a; --panel-2: #111; --hover: #1a1a1a; --line: #1f1f1f; --line-2: #2e2e2e;
   --text: #fafafa; --text-2: #c7c7c7; --muted: #8f8f8f;
-  --signal: #8b7cff; --accent: #fafafa; --accent-text: #fafafa; --accent-ink: #000; --accent-soft: #ffffff0f; --accent-line: #ffffff59;
+  --signal: #ff5fa2; --accent: #fafafa; --accent-text: #fafafa; --accent-ink: #000; --accent-soft: #ffffff0f; --accent-line: #ffffff59;
   --ok: #fafafa; --ok-soft: #ffffff14; --warn: #fafafa; --warn-soft: #ffffff0d; --bad: #ff6b6b; --bad-fill: #d92d2d; --bad-soft: #ff6b6b14;
   --user: #161616; --code: #0a0a0a; --scrim: #000000b3; --shadow: 0 16px 48px #000000b3;
   --r-sm: 8px; --r: 12px; --r-lg: 16px; --r-xl: 22px;
@@ -22,7 +22,7 @@ h1.brand { margin: 0; }
     color-scheme: light;
     --bg: #fff; --panel: #fafafa; --panel-2: #fff; --hover: #f0f0f0; --line: #ebebeb; --line-2: #d6d6d6;
     --text: #0a0a0a; --text-2: #383838; --muted: #666;
-    --signal: #6a4cff; --accent: #0a0a0a; --accent-text: #0a0a0a; --accent-ink: #fff; --accent-soft: #0000000a; --accent-line: #00000059;
+    --signal: #c8246b; --accent: #0a0a0a; --accent-text: #0a0a0a; --accent-ink: #fff; --accent-soft: #0000000a; --accent-line: #00000059;
     --ok: #0a0a0a; --ok-soft: #0000000d; --warn: #0a0a0a; --warn-soft: #0000000a; --bad: #c62828; --bad-fill: #c62828; --bad-soft: #c628280f;
     --user: #f3f3f3; --code: #fafafa; --scrim: #0000004d; --shadow: 0 16px 48px #00000014;
   }
