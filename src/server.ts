@@ -32,7 +32,7 @@ export const SECURITY_HEADERS: Record<string, string> = {
   'cross-origin-opener-policy': 'same-origin',
 };
 
-const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 const SYSTEM = 'You are a helpful assistant inside Switchboard, a multi-model AI workspace. Answer clearly; use Markdown where it helps.';
 const MAX_BODY = 48 * 1024 * 1024; // images and PDFs ride in the body as base64
 const MAX_COMPARE = 4;
@@ -578,7 +578,7 @@ export function createApp(opts: AppOptions = {}) {
       if (rel.startsWith('..')) throw new HttpError(404, 'Not found');
       const body = await readFile(join(PUBLIC, rel)).catch(() => null);
       if (!body) throw new HttpError(404, 'Not found');
-      res.writeHead(200, { 'content-type': MIME[extname(rel)] ?? 'application/octet-stream' });
+      res.writeHead(200, { 'content-type': MIME[extname(rel)] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
       res.end(body);
     } catch (e) {
       const status = e instanceof HttpError ? e.status : e instanceof UserError ? 400 : 500;

@@ -16,13 +16,14 @@ It runs with no keys: providers without a key give clearly labelled demo replies
 - **Retry and edit.** Rerun the latest answer on any model, or edit an earlier message and resend it; the thread is rewritten from that point, and only once the new answer arrives.
 - **One thread, any model.** History is stored in a provider-neutral format, so a conversation can move from Claude to Gemini to Grok on any turn.
 - **Auto routing.** A fast, local classifier reads each message (code, reasoning, writing, research, creative, long context, images, quick question) and scores every model the user's plan allows. *Best / Balanced / Fast* sets the quality-vs-cost trade-off. The composer shows which model Auto will use as you type.
-- **Failover.** If a provider rate-limits or goes down before the first token, the request moves to the next-best model and the user sees why.
+- **Failover.** If a provider rate-limits, goes down or stalls before the first token, the request moves to the next-best model and the user sees why. An answer that stalls partway is kept and flagged.
 - **Documents.** Attach PDFs and text or code files. Claude, Gemini and GPT read PDFs natively (layout, tables, charts); other models get the extracted text, so any model can answer about any document.
 - **Compare.** One prompt, up to four models, streamed in parallel with time to first token, total time and cost per model. "Continue in chat" turns the answer you like into a normal chat with that model, at no extra cost.
 - **Prompt caching.** Each turn reuses the earlier conversation (and attached documents) from the provider's cache where it can: on by default for Claude, automatic on OpenAI, Gemini and Grok. Cached tokens bill at the provider's cache rate, so long threads cost less, and users see the saving.
 - **Custom instructions.** Tell Switchboard once who you are and how you like answers; every model gets it, in chat and Compare.
 - **Chat search.** Search every chat by title or by anything said in it; matches are highlighted with a snippet.
 - **Chat menu.** Rename, pin to the top, export as Markdown, or delete any chat from the sidebar.
+- **Installable.** Add it to a home screen or dock and it runs in its own window. Offline it still opens, says so, and reconnects by itself.
 - **Share links.** A read-only link to a chat, frozen at the moment you share it; update it or turn it off any time. Attachments show by name only.
 - **Account controls.** Change password (signs out other devices), export everything as JSON, or delete the account, which cancels any paid plan in Stripe first.
 - **Forgot password.** Emailed reset link that works once, for an hour, and signs out every other device. The reply is the same whether or not an account exists.

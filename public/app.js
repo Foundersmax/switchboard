@@ -805,10 +805,17 @@ addEventListener('unhandledrejection', (e) => { if (e.reason?.name !== 'AbortErr
 
 function unreachable() {
   const n = el(`<section class="auth"><div class="auth-card"><div class="brand big"><span class="logo"></span>Switchboard</div>
-    <p class="muted" style="margin-top:24px">Can't reach Switchboard right now.</p><button class="primary">Try again</button></div></section>`);
+    <p class="muted" style="margin-top:24px"></p><button class="primary">Try again</button></div></section>`);
+  n.querySelector('p').textContent = navigator.onLine ? "Can't reach Switchboard right now." : "You're offline. Switchboard opens again as soon as you reconnect.";
   n.querySelector('button').onclick = () => location.reload();
+  // Come back by ourselves once the server answers again, whether the network or the server was the problem.
+  const back = () => location.reload();
+  addEventListener('online', back, { once: true });
+  setInterval(() => fetch('/healthz', { cache: 'no-store' }).then((r) => r.ok && back(), () => {}), 10_000);
   $('#auth').hidden = true; $('#app').hidden = true; document.body.append(n);
 }
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
 (async () => {
   if (resetToken) { $('#auth').hidden = false; return; } // a reset link always shows the reset form
