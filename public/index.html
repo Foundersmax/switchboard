@@ -31,8 +31,8 @@
   <div id="app" class="app" hidden>
     <aside class="sidebar">
       <div class="brand"><span class="logo"></span>Switchboard</div>
-      <button class="new" id="new-chat"><span>＋</span> New chat <kbd>⌘J</kbd></button>
-      <button class="ghost" id="open-compare"><span>⇆</span> Compare models</button>
+      <button class="new" id="new-chat"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>New chat <kbd>⌘J</kbd></button>
+      <button class="ghost" id="open-compare"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="2"/><rect x="14" y="4" width="7" height="16" rx="2"/></svg>Compare models</button>
       <input id="search" class="search" type="search" placeholder="Search chats" autocomplete="off">
       <nav id="conversations" class="conversations"></nav>
       <div class="verify-banner" id="verify-banner" hidden>
@@ -52,13 +52,13 @@
 
     <main class="main">
       <header class="topbar">
-        <button class="menu" id="menu" aria-label="Menu">☰</button>
-        <button class="model-pill" id="open-picker"><span class="dot" id="pill-dot"></span><span id="pill-label">Auto</span><span class="chev">▾</span><kbd>⌘K</kbd></button>
+        <button class="menu" id="menu" aria-label="Menu"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+        <button class="model-pill" id="open-picker" title="Choose a model (⌘K)"><span class="dot" id="pill-dot"></span><span id="pill-label">Auto</span><span class="chev">▾</span><kbd>⌘K</kbd></button>
         <div class="segmented" id="priority" title="What Auto optimises for">
           <button data-p="best">Best</button><button data-p="balanced" class="on">Balanced</button><button data-p="fast">Fast</button>
         </div>
-        <button class="share-btn" id="open-share" hidden title="Share this chat"><span class="share-icon">↗</span><span class="share-text">Share</span></button>
-        <span class="demo-tag" id="demo-tag" hidden title="Some providers have no API key yet; they answer with demo replies.">Demo mode</span>
+        <button class="share-btn" id="open-share" hidden title="Share this chat"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg><span class="share-text">Share</span></button>
+        <span class="demo-tag" id="demo-tag" hidden title="Some providers have no API key yet; they answer with demo replies.">Demo</span>
       </header>
 
       <!-- Chat view -->
@@ -89,9 +89,9 @@
         <div id="attachments" class="attachments"></div>
         <div class="route-hint" id="route-hint"></div>
         <div class="composer-box">
-          <label class="attach" title="Attach images, PDFs or text files"><input type="file" id="file" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,text/*,.md,.csv,.tsv,.json,.yaml,.yml,.xml,.html,.css,.js,.ts,.tsx,.jsx,.py,.rb,.go,.rs,.java,.kt,.swift,.c,.cpp,.h,.cs,.php,.sql,.sh,.toml,.ini,.log" multiple hidden>⊕</label>
+          <label class="attach" title="Attach images, PDFs or text files"><input type="file" id="file" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,text/*,.md,.csv,.tsv,.json,.yaml,.yml,.xml,.html,.css,.js,.ts,.tsx,.jsx,.py,.rb,.go,.rs,.java,.kt,.swift,.c,.cpp,.h,.cs,.php,.sql,.sh,.toml,.ini,.log" multiple hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m21 11-8.6 8.6a5 5 0 0 1-7-7l8.5-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l8-7.9"/></svg></label>
           <textarea id="input" rows="1" placeholder="Message any model…  (Shift+Enter for a new line)"></textarea>
-          <button type="submit" class="send" id="send" aria-label="Send">↑</button>
+          <button type="submit" class="send" id="send" aria-label="Send"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
         </div>
       </form>
     </main>

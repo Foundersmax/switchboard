@@ -414,7 +414,7 @@ function scrollDown(force) { const v = $('#chat-view'); if (force || stickToBott
 
 function stopStreaming() { state.streaming?.abort(); state.streaming = null; setSending(false); }
 function setSending(on) {
-  const b = $('#send'); b.classList.toggle('stop', on); b.textContent = on ? '■' : '↑'; b.setAttribute('aria-label', on ? 'Stop' : 'Send');
+  const b = $('#send'); b.classList.toggle('stop', on); b.innerHTML = on ? '<svg class="ico" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/></svg>' : '<svg class="ico" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>'; b.setAttribute('aria-label', on ? 'Stop' : 'Send');
 }
 
 async function send(text, retry, edit, again) {
@@ -758,6 +758,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && state.streaming) stopStreaming();
 });
 $('#menu').onclick = () => $('#app').classList.toggle('nav-open');
+$('#app').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.classList.remove('nav-open'); });
 
 // --- Boot ------------------------------------------------------------------------
 
