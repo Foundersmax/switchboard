@@ -62,41 +62,57 @@ async function stream(path, body, onEvent, signal) {
 
 // --- Helpers -----------------------------------------------------------------
 
-// While a model thinks: silk-like wave lines held inside a sphere, drawn in the text colour.
-// Each line is pinned at the sphere's rim; travelling waves ripple through the middle.
-// The same thing, larger and calmer, is the hero on the sign-in and empty screens, leaning toward the cursor.
+// While a model thinks: a soft globe of latitude and longitude lines that turns slowly,
+// with a gentle ripple running through it. The far side fades almost away and the rim
+// blurs out, so it reads as light rather than wire. Drawn in the text colour.
+// The same globe, larger and calmer, is the hero on the sign-in and empty screens; it leans toward the cursor.
 const THINKING = '<span class="thinking"><canvas class="orb" aria-hidden="true"></canvas><span class="think-text">Thinking</span></span>';
 const orb = (() => {
+  const globes = {};
+  function globe(lat, lon, n) { // curves on a unit sphere, as [phi, theta] pairs
+    const key = `${lat}/${lon}/${n}`;
+    if (globes[key]) return globes[key];
+    const curves = [];
+    for (let i = 1; i <= lat; i++) { const phi = -Math.PI / 2 + (Math.PI * i) / (lat + 1); curves.push(Array.from({ length: n + 1 }, (_, k) => [phi, (2 * Math.PI * k) / n])); }
+    for (let j = 0; j < lon; j++) { const th = (Math.PI * j) / lon; curves.push(Array.from({ length: n + 1 }, (_, k) => [-Math.PI / 2 + (2 * Math.PI * k) / n, th])); }
+    return (globes[key] = curves);
+  }
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const tilt = { x: 0, y: 0, tx: 0, ty: 0 };
-  addEventListener('pointermove', (e) => { tilt.tx = (e.clientX / innerWidth - 0.5) * 2; tilt.ty = (e.clientY / innerHeight - 0.5) * 2; }, { passive: true });
+  addEventListener('pointermove', (e) => { tilt.tx = (e.clientX / innerWidth - 0.5) * 1.2; tilt.ty = (e.clientY / innerHeight - 0.5) * 0.5; }, { passive: true });
   let running = false;
   function draw(c, now, ink) {
     const size = c.clientWidth; const dpr = devicePixelRatio || 1;
     if (c.width !== Math.round(size * dpr)) c.width = c.height = Math.round(size * dpr);
     const hero = c.classList.contains('hero');
     const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, size, size);
-    const t = now / 1000 * (hero ? 0.55 : 1.6); const h = size / 2; const R = size * (hero ? 0.42 : 0.4);
-    const lines = hero ? 30 : 11; const steps = hero ? 64 : 28;
-    const lean = hero ? tilt.x : 0; const swell = 1 + (hero ? tilt.y * 0.25 : 0);
-    const amp = (hero ? 0.11 : 0.16) * swell * (1 + 0.25 * Math.sin(t * 0.7)); // the whole surface breathes
-    g.strokeStyle = ink; g.lineWidth = hero ? 1 : 1.1; g.lineCap = 'round';
-    for (let i = 0; i < lines; i++) {
-      const v = -1 + (2 * (i + 0.5)) / lines; const w = Math.sqrt(1 - v * v); // half-width of this slice
-      g.globalAlpha = 0.08 + 0.72 * w ** 1.6;
-      g.beginPath();
-      for (let k = 0; k <= steps; k++) {
-        const u = -1 + (2 * k) / steps; const pin = Math.cos((u * Math.PI) / 2); // 0 at the rim, 1 in the middle
-        const wave = 0.6 * Math.sin(u * 3.1 + t * 1.3 + v * 4.2) + 0.4 * Math.sin(u * 5.3 - t * 0.9 + v * 2.1 + 1.7) + (hero ? 0.08 : 0.2) * Math.sin(u * 9 + t * 2.1 - v * 6);
-        const x = h + u * w * R;
-        const y = h + v * R + R * amp * w * pin * wave + lean * u * w * R * 0.18;
-        k ? g.lineTo(x, y) : g.moveTo(x, y);
+    const t = now / 1000 * (hero ? 0.4 : 1.1); const h = size / 2; const R = size * (hero ? 0.4 : 0.38);
+    const curves = hero ? globe(13, 7, 120) : globe(6, 4, 56); const rings = hero ? 13 : 6;
+    const A = t * 0.6 + (hero ? tilt.x : 0); const B = 0.62 + (hero ? tilt.y : 0) + 0.08 * Math.sin(t * 0.5);
+    const ca = Math.cos(A); const sa = Math.sin(A); const cb = Math.cos(B); const sb = Math.sin(B);
+    const amp = hero ? 0.05 : 0.08;
+    g.strokeStyle = ink; g.lineWidth = hero ? 0.9 : 1; g.lineCap = 'butt'; g.lineJoin = 'round';
+    curves.forEach((curve, n) => {
+      const weight = n < rings ? 1 : 0.45; // meridians stay faint, so it reads as rings of light
+      let prev = null;
+      for (const [phi, th] of curve) {
+        // A slow ripple travels over the surface, so the globe breathes rather than ticks.
+        const r = 1 + amp * Math.sin(th * 3 + phi * 2 + t * 2.2) * Math.cos(phi) + amp * 0.7 * Math.sin(th * 2 - phi * 4 - t * 1.5) * Math.cos(phi) ** 2;
+        const x = r * Math.cos(phi) * Math.cos(th); const y = r * Math.sin(phi); const z = r * Math.cos(phi) * Math.sin(th);
+        const X = x * ca + z * sa; const Z1 = -x * sa + z * ca;
+        const Y = y * cb - Z1 * sb; const Z = y * sb + Z1 * cb;
+        const p = [h + X * R, h + Y * R, Z];
+        if (prev) {
+          const d = (prev[2] + p[2]) / 2; // depth: -1 far, 1 near
+          g.globalAlpha = weight * (n < rings ? 1 : Math.abs(Math.cos(phi)) ** 1.5) * (0.02 + 0.66 * ((d + 1) / 2) ** 2.4); // meridians fade where they meet at the poles
+          g.beginPath(); g.moveTo(prev[0], prev[1]); g.lineTo(p[0], p[1]); g.stroke();
+        }
+        prev = p;
       }
-      g.stroke();
-    }
-    // Soften the rim: fade everything out toward the edge of the sphere.
+    });
+    // Soften the rim: fade everything out toward the edge of the globe.
     g.globalAlpha = 1; g.globalCompositeOperation = 'destination-in';
-    const fade = g.createRadialGradient(h, h, R * 0.45, h, h, R * 1.08);
+    const fade = g.createRadialGradient(h, h, R * 0.55, h, h, R * 1.12);
     fade.addColorStop(0, '#000'); fade.addColorStop(1, '#0000');
     g.fillStyle = fade; g.fillRect(0, 0, size, size);
     g.globalCompositeOperation = 'source-over';
