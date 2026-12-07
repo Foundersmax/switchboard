@@ -86,7 +86,7 @@ const orb = (() => {
   const tilt = { x: 0, y: 0, tx: 0, ty: 0 };
   addEventListener('pointermove', (e) => { tilt.tx = (e.clientX / innerWidth - 0.5) * 1.2; tilt.ty = (e.clientY / innerHeight - 0.5) * 1.2; }, { passive: true });
   let running = false;
-  function draw(c, now, ink) {
+  function draw(c, now, ink, signal) {
     const size = c.clientWidth; const dpr = devicePixelRatio || 1;
     if (c.width !== Math.round(size * dpr)) c.width = c.height = Math.round(size * dpr);
     const hero = c.classList.contains('hero');
@@ -113,6 +113,7 @@ const orb = (() => {
     const hop = hero ? 900 : 380; const want = hero ? 16 : 5;
     c.sparks ??= []; c.lit ??= new Map();
     while (c.sparks.length < want) { const l = (Math.random() * links.length) | 0; c.sparks.push({ l, from: links[l][0], t0: now - Math.random() * hop }); }
+    g.strokeStyle = g.fillStyle = signal;
     for (const s of c.sparks) {
       let k = (now - s.t0) / hop;
       while (k >= 1) { // arrived: light the node and go on along another link
@@ -125,7 +126,7 @@ const orb = (() => {
       const x = p[0] + (q[0] - p[0]) * ease; const y = p[1] + (q[1] - p[1]) * ease; const z = (p[2] + (q[2] - p[2]) * ease + 1) / 2;
       g.globalAlpha = 0.25 + 0.75 * z ** 1.5; g.lineWidth = hero ? 1.2 : 1;
       g.beginPath(); g.moveTo(p[0] + (q[0] - p[0]) * tail, p[1] + (q[1] - p[1]) * tail); g.lineTo(x, y); g.stroke(); // a short comet tail
-      g.shadowColor = ink; g.shadowBlur = hero ? 12 : 6;
+      g.shadowColor = signal; g.shadowBlur = hero ? 12 : 6;
       g.beginPath(); g.arc(x, y, (hero ? 2 : 1.4) * (0.6 + 0.4 * z), 0, 7); g.fill();
       g.shadowBlur = 0;
     }
@@ -148,8 +149,8 @@ const orb = (() => {
     const list = [...document.querySelectorAll('canvas.orb')].filter((c) => c.clientWidth && c.offsetParent);
     if (!list.length) { running = false; return; }
     tilt.x += (tilt.tx - tilt.x) * 0.04; tilt.y += (tilt.ty - tilt.y) * 0.04;
-    const ink = getComputedStyle(document.body).color;
-    for (const c of list) draw(c, now, ink);
+    const css = getComputedStyle(document.body); const ink = css.color; const signal = css.getPropertyValue('--signal').trim() || ink;
+    for (const c of list) draw(c, now, ink, signal);
     if (still.matches) { running = false; return; }
     requestAnimationFrame(frame);
   }
