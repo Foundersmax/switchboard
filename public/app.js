@@ -368,6 +368,7 @@ async function openConversation(id) {
       const model = modelById(m.model);
       setWho(ai, model ?? { label: m.model, provider: '' }, m.route, m.credits);
       ai.querySelector('.body').innerHTML = md(m.content); ai.raw = m.content;
+      if (m.variants) setVariants(ai, m.variants);
     }
   }
   scrollDown(true); loadConversations();
@@ -493,11 +494,34 @@ function editMessage(node) {
 function addAI() {
   const node = el(`<div class="msg ai"><div class="who"><span class="badge-dot"></span><b>Routing…</b><span class="why"></span><span class="cost"></span></div>
     <div class="notices"></div><div class="body">${THINKING}</div>
-    <div class="actions"><button data-a="copy">Copy</button><button data-a="retry">Retry with… ▾</button></div></div>`);
+    <div class="actions"><span class="variants" hidden><button data-v="-1" aria-label="Previous answer">‹</button><span class="vpos" aria-live="polite"></span><button data-v="1" aria-label="Next answer">›</button></span><button data-a="copy">Copy</button><button data-a="retry">Retry with… ▾</button></div></div>`);
   node.querySelector('[data-a=copy]').onclick = () => { navigator.clipboard.writeText(node.raw || ''); toast('Copied'); };
   node.querySelector('[data-a=retry]').onclick = (e) => retryMenu(e.currentTarget, node);
+  for (const b of node.querySelectorAll('[data-v]')) b.onclick = () => switchVariant(node, Number(b.dataset.v));
   $('#messages').append(node); orb();
   return node;
+}
+
+// The latest turn can hold several answers (each retry keeps the last). ‹ › switches between them,
+// and the chat carries on from whichever is shown.
+function setVariants(node, v) {
+  node.variants = v;
+  const box = node.querySelector('.variants'); box.hidden = !v || v.ids.length < 2;
+  if (box.hidden) return;
+  box.querySelector('.vpos').textContent = `${v.index + 1} / ${v.ids.length}`;
+  box.querySelector('[data-v="-1"]').disabled = v.index === 0;
+  box.querySelector('[data-v="1"]').disabled = v.index === v.ids.length - 1;
+}
+async function switchVariant(node, by) {
+  const v = node.variants; if (!v || state.streaming) return;
+  const id = v.ids[v.index + by]; if (!id) return;
+  try {
+    const m = await api(`/api/conversations/${state.conversationId}/variant`, { id });
+    setWho(node, modelById(m.model) ?? { label: m.model, provider: '' }, m.route, m.credits);
+    node.querySelector('.notices').innerHTML = '';
+    node.querySelector('.body').innerHTML = md(m.content); node.raw = m.content;
+    setVariants(node, m.variants);
+  } catch (err) { toast(err.message); }
 }
 
 // Small menu of models to re-answer the latest message with.
@@ -623,6 +647,9 @@ async function send(text, retry, edit, again) {
         ai.querySelector('.cost').textContent = `${plural(ev.credits, 'credit')} · ${plural(total, 'token')}${ev.cacheRead ? ` · ${fmt(ev.cacheRead)} cached` : ''}`;
         state.me.credits = ev.balance; renderAccount();
         if (ev.cutOff) notice(ai, `${esc(ev.cutOff)}. What arrived is saved.`);
+        // Earlier turns' alternatives are let go once the chat moves on; the new turn may have its own.
+        for (const n of document.querySelectorAll('.msg.ai')) if (n !== ai) setVariants(n, null);
+        setVariants(ai, ev.variants);
         $('#sr-status').textContent = `${ai.querySelector('.who b').textContent} answered.`;
       } else if (ev.type === 'error') {
         failed = true; body.innerHTML = '';

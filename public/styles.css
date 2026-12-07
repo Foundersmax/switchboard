@@ -205,6 +205,7 @@ kbd { font: 11px var(--mono); color: var(--muted); border: 1px solid var(--line-
   background-image: linear-gradient(90deg, var(--muted) 0 35%, var(--signal) 50%, var(--muted) 65% 100%); background-size: 300% 100%; animation: shimmer 1.8s linear infinite; }
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
 .actions { position: relative; display: flex; gap: 2px; margin: 6px 0 0 -8px; opacity: 0; transition: opacity .15s; }
+.actions:has(.variants:not([hidden])) { opacity: 1; }
 .msg.ai:hover .actions, .msg.ai:last-child .actions, .actions:has(.menu-pop), .actions:focus-within { opacity: 1; }
 .msg.ai.failed .actions, .msg.ai:has(.thinking) .actions, .msg.ai:has(.cursor) .actions { display: none; }
 .actions button { font-size: 12.5px; color: var(--muted); padding: 3px 8px; border-radius: var(--r-sm); }
@@ -431,3 +432,9 @@ td.n, th.n { text-align: right; }
 .pal-empty { padding: 28px 12px; text-align: center; color: var(--muted); font-size: 13.5px; }
 .pal-foot { display: flex; gap: 16px; padding: 9px 16px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
 .pal-foot kbd { margin: 0 4px 0 0; }
+
+/* Switch between kept answers to the latest turn */
+.variants { display: inline-flex; align-items: center; gap: 2px; margin-right: 4px; font: 12px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+.variants button { padding: 2px 7px; font-size: 14px; line-height: 1; }
+.variants button:disabled { opacity: .3; cursor: default; }
+.variants .vpos { min-width: 38px; text-align: center; }

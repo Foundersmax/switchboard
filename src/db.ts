@@ -31,6 +31,8 @@ export function openDb(path: string): DB {
   // Added after launch: document attachments.
   const cols = (db.prepare('PRAGMA table_info(messages)').all() as any[]).map((c) => c.name);
   if (!cols.includes('files')) db.exec('ALTER TABLE messages ADD COLUMN files TEXT');
+  // Added after launch: earlier answers to the latest turn, kept when it is retried.
+  if (!cols.includes('hidden')) db.exec('ALTER TABLE messages ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0');
   // Added after launch: prompt-cache token counts.
   const ucols = (db.prepare('PRAGMA table_info(usage)').all() as any[]).map((c) => c.name);
   if (!ucols.includes('cache_read_tokens')) db.exec('ALTER TABLE usage ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0');

@@ -165,7 +165,7 @@ export function createApp(opts: AppOptions = {}) {
     return c;
   };
   const history = (conversationId: number, beforeId = Number.MAX_SAFE_INTEGER): Msg[] =>
-    (db.prepare('SELECT role, content, images, files FROM messages WHERE conversation_id = ? AND id < ? ORDER BY id').all(conversationId, beforeId) as any[])
+    (db.prepare('SELECT role, content, images, files FROM messages WHERE conversation_id = ? AND id < ? AND hidden = 0 ORDER BY id').all(conversationId, beforeId) as any[])
       .map((m) => ({ role: m.role, content: m.content, images: m.images ? JSON.parse(m.images) : undefined, files: m.files ? JSON.parse(m.files) : undefined }));
 
   const compares = new Map<string, KeptCompare>();
@@ -177,7 +177,15 @@ export function createApp(opts: AppOptions = {}) {
   };
 
   const lastMessageId = (conversationId: number) =>
-    (db.prepare('SELECT MAX(id) AS id FROM messages WHERE conversation_id = ?').get(conversationId) as any).id as number | null;
+    (db.prepare('SELECT MAX(id) AS id FROM messages WHERE conversation_id = ? AND hidden = 0').get(conversationId) as any).id as number | null;
+  // Answers to the latest turn: every assistant message after the last user message. One is shown;
+  // the others were kept when the turn was retried, and the user can switch between them.
+  const MAX_VARIANTS = 8;
+  const variants = (conversationId: number) => {
+    const lastUser = (db.prepare("SELECT MAX(id) AS id FROM messages WHERE conversation_id = ? AND role = 'user'").get(conversationId) as any).id ?? 0;
+    const rows = db.prepare("SELECT id, hidden FROM messages WHERE conversation_id = ? AND role = 'assistant' AND id > ? ORDER BY id").all(conversationId, lastUser) as any[];
+    return { ids: rows.map((r) => r.id as number), index: rows.findIndex((r) => !r.hidden), lastUser };
+  };
   const shareInfo = (conversationId: number) => {
     const s = db.prepare('SELECT token, upto FROM shares WHERE conversation_id = ?').get(conversationId) as any;
     return s ? { url: `${baseUrl}/s/${s.token}`, upToDate: s.upto >= (lastMessageId(conversationId) ?? 0) } : null;
@@ -249,8 +257,8 @@ export function createApp(opts: AppOptions = {}) {
       const conversations = (db.prepare('SELECT id, title, created, updated FROM conversations WHERE user_id = ? ORDER BY id').all(u.id) as any[]).map((c) => ({
         ...c,
         shared: !!db.prepare('SELECT 1 FROM shares WHERE conversation_id = ?').get(c.id),
-        messages: (db.prepare('SELECT role, content, images, files, model, route, input_tokens, output_tokens, credits, created FROM messages WHERE conversation_id = ? ORDER BY id').all(c.id) as any[])
-          .map((m) => ({ ...m, images: m.images ? JSON.parse(m.images) : [], files: m.files ? JSON.parse(m.files) : [] })),
+        messages: (db.prepare('SELECT role, content, images, files, model, route, input_tokens, output_tokens, credits, created, hidden FROM messages WHERE conversation_id = ? ORDER BY id').all(c.id) as any[])
+          .map(({ hidden, ...m }) => ({ ...m, images: m.images ? JSON.parse(m.images) : [], files: m.files ? JSON.parse(m.files) : [], ...(hidden ? { alternative: true } : {}) })),
       }));
       const usage = db.prepare('SELECT model, provider, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, credits, created FROM usage WHERE user_id = ? ORDER BY id').all(u.id);
       json(res, 200, { exported: new Date().toISOString(), account, conversations, usage },
@@ -296,16 +304,19 @@ export function createApp(opts: AppOptions = {}) {
       // Title or any message, newest first; a snippet shows where the match is when the title doesn't.
       const like = `%${q.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
       const rows = db.prepare(`SELECT c.id, c.title, c.updated, c.pinned,
-          (SELECT content FROM messages m WHERE m.conversation_id = c.id AND m.content LIKE ?1 ESCAPE '\\' ORDER BY m.id LIMIT 1) AS hit
+          (SELECT content FROM messages m WHERE m.conversation_id = c.id AND m.hidden = 0 AND m.content LIKE ?1 ESCAPE '\\' ORDER BY m.id LIMIT 1) AS hit
         FROM conversations c WHERE c.user_id = ?2 AND (c.title LIKE ?1 ESCAPE '\\' OR EXISTS
-          (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.content LIKE ?1 ESCAPE '\\'))
+          (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.hidden = 0 AND m.content LIKE ?1 ESCAPE '\\'))
         ORDER BY c.updated DESC LIMIT 50`).all(like, u.id) as any[];
       const inTitle = (t: string) => t.toLowerCase().includes(q.toLowerCase());
       json(res, 200, rows.map(({ hit, ...c }) => ({ ...c, pinned: !!c.pinned, snippet: hit && !inTitle(c.title) ? snippet(hit, q) : undefined })));
     },
     'GET /api/conversations/:id': (req, res, [id]) => {
       const u = authed(req); const c = ownConversation(u, Number(id));
-      const messages = db.prepare('SELECT id, role, content, images, files, model, route, input_tokens, output_tokens, credits, created FROM messages WHERE conversation_id = ? ORDER BY id').all(c.id) as any[];
+      const messages = db.prepare('SELECT id, role, content, images, files, model, route, input_tokens, output_tokens, credits, created FROM messages WHERE conversation_id = ? AND hidden = 0 ORDER BY id').all(c.id) as any[];
+      const v = variants(c.id);
+      const last = messages.at(-1);
+      if (last?.role === 'assistant' && v.ids.length > 1) last.variants = { ids: v.ids, index: v.index };
       json(res, 200, { ...c, share: shareInfo(c.id), messages: messages.map((m) => ({
         ...m, images: m.images ? JSON.parse(m.images).length : 0,
         files: m.files ? JSON.parse(m.files).map((f: any) => ({ name: f.name, pages: f.pages })) : [],
@@ -330,7 +341,7 @@ export function createApp(opts: AppOptions = {}) {
       limit(ip(req));
       const s = db.prepare('SELECT s.conversation_id, s.upto, s.created, c.title FROM shares s JOIN conversations c ON c.id = s.conversation_id WHERE s.token = ?').get(token) as any;
       if (!s) throw new HttpError(404, 'This link was turned off or never existed.');
-      const rows = db.prepare('SELECT role, content, images, files, model FROM messages WHERE conversation_id = ? AND id <= ? ORDER BY id').all(s.conversation_id, s.upto) as any[];
+      const rows = db.prepare('SELECT role, content, images, files, model FROM messages WHERE conversation_id = ? AND id <= ? AND hidden = 0 ORDER BY id').all(s.conversation_id, s.upto) as any[];
       json(res, 200, { title: s.title, shared: s.created, messages: rows.map((m) => {
         const model = catalog.find((x) => x.id === m.model);
         // Attachments show by name only; images and document text stay private.
@@ -353,7 +364,7 @@ export function createApp(opts: AppOptions = {}) {
     // The chat as a Markdown file: title, then each turn under who said it.
     'GET /api/conversations/:id/markdown': (req, res, [id]) => {
       const u = authed(req); const c = ownConversation(u, Number(id));
-      const rows = db.prepare('SELECT role, content, images, files, model, created FROM messages WHERE conversation_id = ? ORDER BY id').all(c.id) as any[];
+      const rows = db.prepare('SELECT role, content, images, files, model, created FROM messages WHERE conversation_id = ? AND hidden = 0 ORDER BY id').all(c.id) as any[];
       const label = (m: string) => catalog.find((x) => x.id === m)?.label ?? m;
       const parts = [`# ${c.title}`, `_Exported from Switchboard on ${new Date().toISOString().slice(0, 10)}_`];
       for (const m of rows) {
@@ -364,6 +375,15 @@ export function createApp(opts: AppOptions = {}) {
       res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8', 'content-disposition': `attachment; filename="${name}.md"`, 'cache-control': 'no-store' });
       res.end(parts.join('\n\n') + '\n');
     },
+    // Show another of the kept answers to the latest turn; the chat continues from the one shown.
+    'POST /api/conversations/:id/variant': async (req, res, [id]) => {
+      const u = authed(req); const c = ownConversation(u, Number(id)); const b = await parse(req);
+      const v = variants(c.id); const pick = Number(b.id);
+      if (!v.ids.includes(pick)) throw new HttpError(400, 'That answer is no longer available.');
+      db.prepare("UPDATE messages SET hidden = CASE WHEN id = ? THEN 0 ELSE 1 END WHERE conversation_id = ? AND role = 'assistant' AND id > ?").run(pick, c.id, v.lastUser);
+      const m = db.prepare('SELECT id, content, model, route, credits FROM messages WHERE id = ?').get(pick) as any;
+      json(res, 200, { ...m, variants: { ids: v.ids, index: v.ids.indexOf(pick) } });
+    },
     'DELETE /api/conversations/:id': (req, res, [id]) => {
       const u = authed(req); ownConversation(u, Number(id));
       db.prepare('DELETE FROM conversations WHERE id = ?').run(Number(id));
@@ -373,7 +393,7 @@ export function createApp(opts: AppOptions = {}) {
     'POST /api/chat': async (req, res) => {
       const u = authed(req); limit(u.id);
       const b = await parse(req);
-      const retry = b.retry === true; // re-answer the last message, replacing the previous answer
+      const retry = b.retry === true; // re-answer the last message; earlier answers are kept to switch back to
       const editFrom = Number(b.editFrom) || 0; // rewrite an earlier user message; drops everything after it
       const text = String(b.message ?? '').trim();
       let images = cleanImages(b.images);
@@ -385,7 +405,7 @@ export function createApp(opts: AppOptions = {}) {
       if (retry) {
         if (!convId) throw new HttpError(400, 'Nothing to retry.');
         ownConversation(u, convId);
-        const last = db.prepare('SELECT id, role FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT 1').get(convId) as any;
+        const last = db.prepare('SELECT id, role FROM messages WHERE conversation_id = ? AND hidden = 0 ORDER BY id DESC LIMIT 1').get(convId) as any;
         if (last?.role !== 'assistant') throw new HttpError(400, 'Nothing to retry.');
         replaces = last.id;
         messages = history(convId).slice(0, -1);
@@ -420,8 +440,13 @@ export function createApp(opts: AppOptions = {}) {
           let userMessageId: number | undefined;
           db.exec('BEGIN');
           try {
-            if (replaces) db.prepare('DELETE FROM messages WHERE id = ?').run(replaces);
-            else {
+            if (replaces) {
+              // Keep the earlier answers as alternatives, up to a limit (oldest go first).
+              const v = variants(convId);
+              db.prepare("UPDATE messages SET hidden = 1 WHERE conversation_id = ? AND role = 'assistant' AND id > ?").run(convId, v.lastUser);
+              for (const id of v.ids.slice(0, Math.max(0, v.ids.length - MAX_VARIANTS + 1))) db.prepare('DELETE FROM messages WHERE id = ?').run(id);
+            } else {
+              db.prepare('DELETE FROM messages WHERE conversation_id = ? AND hidden = 1').run(convId); // moving on: alternatives to the old turn go
               if (editFrom) db.prepare('DELETE FROM messages WHERE conversation_id = ? AND id >= ?').run(convId, editFrom);
               userMessageId = Number(db.prepare('INSERT INTO messages (conversation_id, role, content, images, files, created) VALUES (?, ?, ?, ?, ?, ?)')
                 .run(convId, 'user', text, images ? JSON.stringify(images) : null, files ? JSON.stringify(files) : null, now).lastInsertRowid);
@@ -434,7 +459,8 @@ export function createApp(opts: AppOptions = {}) {
             db.exec('COMMIT');
             finished = true;
             const { text: _t, ...rest } = ev;
-            send({ ...rest, userMessageId, assistantMessageId });
+            const v = variants(convId);
+            send({ ...rest, userMessageId, assistantMessageId, variants: v.ids.length > 1 ? { ids: v.ids, index: v.index } : undefined });
           } catch (e) { db.exec('ROLLBACK'); throw e; }
         } else send(ev);
       }
