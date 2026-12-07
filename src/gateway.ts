@@ -10,7 +10,11 @@ import { tierAllows } from './catalog.ts';
 import { classify, estimateTokens, rank, route, type Priority } from './router.ts';
 import { usageCost, credits, maxCredits } from './billing.ts';
 
-export interface Ctx { db: DB; catalog: Model[]; registry: Registry; system?: string; maxTokens?: number }
+export interface Ctx {
+  db: DB; catalog: Model[]; registry: Registry; system?: string; maxTokens?: number;
+  /** Give up on a provider that sends nothing for this long (ms): first event, then between events. */
+  timeouts?: { first: number; idle: number };
+}
 
 export interface Turn { user: User; model: string; priority?: Priority; messages: Msg[]; system?: string; signal?: AbortSignal }
 
@@ -18,11 +22,37 @@ export type GatewayEvent =
   | { type: 'route'; model: string; label: string; provider: string; auto: boolean; reason: string }
   | { type: 'failover'; from: string; to: string; error: string }
   | { type: 'text'; text: string }
-  | ({ type: 'done'; model: string; text: string; credits: number; balance: number } & Required<Usage>)
+  | ({ type: 'done'; model: string; text: string; credits: number; balance: number; cutOff?: string } & Required<Usage>)
   | { type: 'error'; code: 'upgrade' | 'credits' | 'unavailable' | 'provider'; message: string; plan?: Tier; suggest?: { model: string; label: string } };
 
 const MAX_ATTEMPTS = 3;
 const MIN_OUTPUT = 256;
+const TIMEOUTS = { first: 90_000, idle: 60_000 };
+
+/** Iterate a provider stream, aborting it if it stalls so the gateway can fail over. */
+async function* watched<T>(open: (signal: AbortSignal) => AsyncIterable<T>, outer: AbortSignal | undefined, t: { first: number; idle: number }): AsyncGenerator<T> {
+  const ac = new AbortController();
+  const stop = () => ac.abort();
+  if (outer?.aborted) stop(); else outer?.addEventListener('abort', stop, { once: true });
+  const it = open(ac.signal)[Symbol.asyncIterator]();
+  let wait = t.first;
+  try {
+    for (;;) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const stalled = new Promise<never>((_, fail) => {
+        timer = setTimeout(() => { stop(); fail(new ProviderError(`timed out after ${Math.round(wait / 1000)}s without a response`)); }, wait);
+      });
+      let r: IteratorResult<T>;
+      try { r = await Promise.race([it.next(), stalled]); } finally { clearTimeout(timer); }
+      if (r.done) return;
+      yield r.value;
+      wait = t.idle;
+    }
+  } finally {
+    outer?.removeEventListener('abort', stop);
+    stop();
+  }
+}
 
 /** Models this user can call right now: allowed by plan and backed by a provider. */
 export const available = (ctx: Ctx, user: User) =>
@@ -69,10 +99,12 @@ export async function* run(ctx: Ctx, turn: Turn): AsyncGenerator<GatewayEvent> {
 
     yield { type: 'route', model: model.id, label: model.label, provider: model.provider, auto: plan.auto, reason: why };
     let text = '';
+    let cutOff: string | undefined;
     let usage: Usage = { input: 0, output: 0 };
     try {
       const provider = ctx.registry.get(model.provider)!;
-      for await (const ev of provider.stream({ model, system: turn.system ?? ctx.system, messages: turn.messages, maxTokens, signal: turn.signal })) {
+      const events = watched((signal) => provider.stream({ model, system: turn.system ?? ctx.system, messages: turn.messages, maxTokens, signal }), turn.signal, ctx.timeouts ?? TIMEOUTS);
+      for await (const ev of events) {
         if (ev.type === 'text') { text += ev.text; yield ev; }
         else { const { type: _t, ...u } = ev; usage = u; }
       }
@@ -86,6 +118,7 @@ export async function* run(ctx: Ctx, turn: Turn): AsyncGenerator<GatewayEvent> {
         continue;
       }
       if (!text) return yield { type: 'error', code: 'provider', message: `${model.label} failed: ${err.message}` };
+      if (!turn.signal?.aborted) cutOff = `${model.label} stopped partway: ${err.message}`;
     }
     if (!usage.input && !usage.output && !usage.cacheRead) usage = { input: inputTokens, output: Math.ceil(text.length / 4) };
     const u = { input: usage.input, output: usage.output, cacheRead: usage.cacheRead ?? 0, cacheWrite: usage.cacheWrite ?? 0 };
@@ -94,7 +127,7 @@ export async function* run(ctx: Ctx, turn: Turn): AsyncGenerator<GatewayEvent> {
     ctx.db.prepare('UPDATE users SET credits = MAX(0, credits - ?) WHERE id = ?').run(spent, turn.user.id);
     ctx.db.prepare('INSERT INTO usage (user_id, model, provider, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, credits, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(turn.user.id, model.id, model.provider, u.input, u.output, u.cacheRead, u.cacheWrite, usd, spent, Date.now());
-    return yield { type: 'done', model: model.id, text, ...u, credits: spent, balance: balance() };
+    return yield { type: 'done', model: model.id, text, ...u, credits: spent, balance: balance(), ...(cutOff && { cutOff }) };
   }
   yield { type: 'error', code: 'unavailable', message: 'Every candidate model was unavailable.' };
 }

@@ -36,7 +36,7 @@
       <input id="search" class="search" type="search" placeholder="Search chats" autocomplete="off">
       <nav id="conversations" class="conversations"></nav>
       <div class="verify-banner" id="verify-banner" hidden>
-        <b>Verify your email</b> to unlock your full 2,000 free credits. <button class="link" id="resend-verify">Resend link</button>
+        Verify your email to unlock 2,000 free credits. <button class="link" id="resend-verify">Resend</button>
       </div>
       <div class="verify-banner low-banner" id="low-banner" hidden>
         <b id="low-text"></b> <button class="link" id="low-upgrade"></button>
@@ -53,10 +53,7 @@
     <main class="main">
       <header class="topbar">
         <button class="menu" id="menu" aria-label="Menu"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-        <button class="model-pill" id="open-picker" title="Choose a model (⌘K)"><span class="dot" id="pill-dot"></span><span id="pill-label">Auto</span><span class="chev">▾</span><kbd>⌘K</kbd></button>
-        <div class="segmented" id="priority" title="What Auto optimises for">
-          <button data-p="best">Best</button><button data-p="balanced" class="on">Balanced</button><button data-p="fast">Fast</button>
-        </div>
+        <button class="model-pill" id="open-picker" title="Choose a model (⌘K)"><span class="dot" id="pill-dot"></span><span id="pill-label">Auto</span><span class="muted" id="pill-aim"></span><span class="chev">▾</span><kbd>⌘K</kbd></button>
         <button class="share-btn" id="open-share" hidden title="Share this chat"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg><span class="share-text">Share</span></button>
         <span class="demo-tag" id="demo-tag" hidden title="Some providers have no API key yet; they answer with demo replies.">Demo</span>
       </header>
@@ -66,7 +63,6 @@
         <div id="messages" class="messages"></div>
         <div id="empty" class="empty">
           <h2>What do you want to work on?</h2>
-          <p class="muted">Auto routes every message to the model that fits it. Pick one yourself any time; the conversation follows.</p>
           <div class="starters">
             <button>Refactor this function to be async and add error handling</button>
             <button>Explain the trade-offs between Postgres and DynamoDB for a startup</button>
@@ -100,6 +96,9 @@
   <!-- Model picker -->
   <dialog id="picker" class="modal wide">
     <div class="modal-head"><h3>Choose a model</h3><input id="picker-search" placeholder="Search models…"><button class="x" data-close>✕</button></div>
+    <div class="picker-priority"><span class="muted">Auto aims for</span>
+      <div class="segmented" id="priority"><button data-p="best">Best</button><button data-p="balanced" class="on">Balanced</button><button data-p="fast">Fast</button></div>
+    </div>
     <div id="picker-body" class="picker-body"></div>
   </dialog>
 

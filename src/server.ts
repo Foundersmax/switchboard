@@ -94,7 +94,11 @@ const cookie = (req: IncomingMessage, name: string) =>
 
 function sse(res: ServerResponse) {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive', 'x-accel-buffering': 'no' });
-  return (data: unknown) => res.write(`data: ${JSON.stringify(data)}\n\n`);
+  // A comment line every 15s keeps proxies from closing a stream that is waiting on a slow model.
+  const ping = setInterval(() => res.write(': ping\n\n'), 15_000);
+  ping.unref();
+  res.on('close', () => clearInterval(ping));
+  return (data: unknown) => { if (!res.writableEnded) res.write(`data: ${JSON.stringify(data)}\n\n`); };
 }
 
 /** Simple token bucket per key (user id or IP). */
@@ -136,7 +140,8 @@ export function createApp(opts: AppOptions = {}) {
   const catalog = opts.catalog ?? loadCatalog();
   const sendMail = opts.mail ?? mailer(env);
   const registry = opts.registry ?? buildRegistry(env, env.DEMO_MODE !== '0');
-  const ctx: Ctx = { db, catalog, registry, system: SYSTEM, maxTokens: Number(env.MAX_OUTPUT_TOKENS ?? 8192) };
+  const ctx: Ctx = { db, catalog, registry, system: SYSTEM, maxTokens: Number(env.MAX_OUTPUT_TOKENS ?? 8192),
+    timeouts: { first: Number(env.PROVIDER_FIRST_TOKEN_MS ?? 90_000), idle: Number(env.PROVIDER_IDLE_MS ?? 60_000) } };
   const limit = limiter(Number(env.RATE_LIMIT_PER_MIN ?? 30));
   const authLimit = limiter(10); // slows password guessing
   const ip = (req: IncomingMessage) => `ip:${(env.TRUST_PROXY === '1' && String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim()) || req.socket.remoteAddress}`;
@@ -578,7 +583,12 @@ export function createApp(opts: AppOptions = {}) {
     } catch (e) {
       const status = e instanceof HttpError ? e.status : e instanceof UserError ? 400 : 500;
       if (status === 500) console.error(e);
-      if (res.headersSent) { res.end(); return; }
+      if (res.headersSent) {
+        // Mid-stream: tell the client in-band, since the status code has already gone.
+        if (String(res.getHeader('content-type')).startsWith('text/event-stream') && !res.writableEnded)
+          res.write(`data: ${JSON.stringify({ type: 'error', code: 'provider', message: 'Something went wrong on our side. Try again.' })}\n\n`);
+        res.end(); return;
+      }
       json(res, status, { error: status === 500 ? 'Something went wrong.' : (e as Error).message });
     }
   });

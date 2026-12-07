@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { run } from '../src/gateway.ts';
 import { setPlan, getUser } from '../src/auth.ts';
 import { setup, failing, collect } from './helpers.ts';
+import type { Provider } from '../src/types.ts';
 
 const msgs = [{ role: 'user' as const, content: 'Write a function that reverses a string' }];
 
@@ -83,4 +84,36 @@ test('a model above the plan names the plan it needs', async () => {
   const err = (await collect(run(ctx, { user, model: 'claude-opus-5-5', messages: msgs }))).at(-1) as any;
   assert.equal(err.code, 'upgrade');
   assert.equal(err.plan, 'pro');
+});
+
+// A provider that never answers, or stops answering, must not hang the request.
+const stalling = (id: string, first: string[] = [], seen: { aborted?: boolean } = {}): Provider => ({
+  id,
+  async *stream(req) {
+    for (const t of first) yield { type: 'text', text: t };
+    await new Promise<void>((done) => req.signal?.addEventListener('abort', () => { seen.aborted = true; done(); }));
+    throw new Error('aborted');
+  },
+});
+
+test('a provider that never responds is abandoned for a backup', async () => {
+  const seen: { aborted?: boolean } = {};
+  const { ctx, user } = setup([stalling('anthropic', [], seen)]);
+  ctx.timeouts = { first: 50, idle: 50 };
+  const events = await collect(run(ctx, { user, model: 'claude-haiku-5-5', messages: msgs }));
+  const fo = events.find((e) => e.type === 'failover') as any;
+  assert.match(fo.error, /timed out/);
+  assert.equal(events.at(-1)!.type, 'done');
+  assert.equal(seen.aborted, true);
+});
+
+test('an answer that stalls partway is kept, billed and flagged', async () => {
+  const { ctx, user } = setup([stalling('anthropic', ['Half an ', 'answer'])]);
+  ctx.timeouts = { first: 50, idle: 50 };
+  const events = await collect(run(ctx, { user, model: 'claude-haiku-5-5', messages: msgs }));
+  const done = events.at(-1) as any;
+  assert.equal(done.type, 'done');
+  assert.equal(done.text, 'Half an answer');
+  assert.match(done.cutOff, /stopped partway: timed out/);
+  assert.ok(done.credits >= 1);
 });

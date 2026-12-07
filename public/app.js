@@ -13,13 +13,25 @@ const SKILL_LABEL = { code: 'Code', reasoning: 'Reasoning', writing: 'Writing', 
 const state = {
   me: null, models: [], plans: {}, conversations: [], conversationId: null,
   model: localStorage.sbModel || 'auto', priority: localStorage.sbPriority || 'balanced',
-  images: [], docs: [], streaming: null, view: 'chat', compare: JSON.parse(localStorage.sbCompare || '[]'),
+  images: [], docs: [], streaming: null, view: 'chat', compare: (() => { try { return JSON.parse(localStorage.sbCompare || '[]'); } catch { return []; } })(),
 };
 
 // --- API ----------------------------------------------------------------------
 
+/** fetch, with a readable error when the network is down and a way back to sign-in when the session ends. */
+async function request(path, init) {
+  let res;
+  try { res = await fetch(path, init); }
+  catch (e) {
+    if (e.name === 'AbortError') throw e;
+    throw Object.assign(new Error(navigator.onLine ? "Can't reach Switchboard. Check your connection and try again." : "You're offline. Reconnect and try again."), { network: true });
+  }
+  if (res.status === 401 && state.me && !path.startsWith('/api/auth/')) { sessionStorage.sbExpired = '1'; location.reload(); }
+  return res;
+}
+
 async function api(path, body, method) {
-  const res = await fetch(path, {
+  const res = await request(path, {
     method: method ?? (body ? 'POST' : 'GET'),
     headers: body ? { 'content-type': 'application/json' } : {},
     body: body ? JSON.stringify(body) : undefined,
@@ -31,8 +43,8 @@ async function api(path, body, method) {
 
 /** POST and read a server-sent event stream. */
 async function stream(path, body, onEvent, signal) {
-  const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal });
-  if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error || res.statusText); }
+  const res = await request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal });
+  if (!res.ok) { const d = await res.json().catch(() => ({})); throw Object.assign(new Error(d.error || res.statusText), { status: res.status }); }
   const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
   for (;;) {
     const { value, done } = await reader.read();
@@ -41,7 +53,9 @@ async function stream(path, body, onEvent, signal) {
     let i;
     while ((i = buf.indexOf('\n\n')) >= 0) {
       const line = buf.slice(0, i); buf = buf.slice(i + 2);
-      if (line.startsWith('data: ')) onEvent(JSON.parse(line.slice(6)));
+      if (!line.startsWith('data: ')) continue; // heartbeats and comments
+      let ev; try { ev = JSON.parse(line.slice(6)); } catch { continue; }
+      onEvent(ev);
     }
   }
 }
@@ -237,7 +251,7 @@ function renderPill() {
   const m = modelById(state.model);
   $('#pill-label').textContent = m ? m.label : 'Auto';
   $('#pill-dot').style.background = m ? color(m.provider) : '';
-  $('#priority').style.display = m ? 'none' : '';
+  $('#pill-aim').textContent = !m && state.priority !== 'balanced' ? `· ${state.priority[0].toUpperCase()}${state.priority.slice(1)}` : '';
   $('#input').placeholder = m ? `Message ${m.label}…` : matchMedia('(max-width: 820px)').matches ? 'Message any model…' : 'Message any model. Auto picks the best fit…';
 }
 
@@ -281,7 +295,7 @@ for (const b of $('#priority').children) {
   b.onclick = () => {
     state.priority = b.dataset.p; localStorage.sbPriority = state.priority;
     for (const x of $('#priority').children) x.classList.toggle('on', x === b);
-    previewRoute();
+    if (state.model !== 'auto') choose('auto'); else { renderPill(); renderPicker($('#picker-search').value); previewRoute(); }
   };
 }
 
@@ -395,7 +409,7 @@ function errorNotice(ev, ai, userNode) {
     if (ev.suggest) button(`Answer with ${ev.suggest.label}`, false, () => resendWith(ev.suggest.model, ai, userNode));
     else if (ev.code === 'upgrade') button('Answer with Auto', false, () => resendWith('auto', ai, userNode));
     if (!next) button('See usage', false, openUsage);
-  }
+  } else if (ai.payload && userNode) button('Try again', false, () => resendWith(ai.payload.model, ai, userNode));
   return n;
 }
 const nextPlan = (plan) => ({ free: 'pro', pro: 'max' })[plan];
@@ -431,7 +445,7 @@ async function send(text, retry, edit, again) {
   if (!retry && !edit && !again) { userNode = addUser(text, state.images.map((i) => i.url), undefined, files); state.images = []; renderAttachments(); }
   const ai = addAI(); const body = ai.querySelector('.body');
   if (retry) { retry.retry.replaceWith(ai); }
-  let ok = false;
+  let ok = false; let failed = false;
   let raw = ''; let frame = 0;
   const paint = () => { frame = 0; body.innerHTML = md(raw); body.classList.add('cursor'); scrollDown(); };
   const ac = new AbortController(); state.streaming = ac; setSending(true);
@@ -452,13 +466,19 @@ async function send(text, retry, edit, again) {
         const total = ev.input + ev.cacheRead + ev.cacheWrite + ev.output;
         ai.querySelector('.cost').textContent = `${plural(ev.credits, 'credit')} · ${plural(total, 'token')}${ev.cacheRead ? ` · ${fmt(ev.cacheRead)} cached` : ''}`;
         state.me.credits = ev.balance; renderAccount();
+        if (ev.cutOff) notice(ai, `${esc(ev.cutOff)}. What arrived is saved.`);
       } else if (ev.type === 'error') {
-        body.innerHTML = '';
+        failed = true; body.innerHTML = '';
         ai.classList.add('failed'); if (ai.querySelector('.who b').textContent === 'Routing…') ai.querySelector('.who').hidden = true; ai.querySelector('.notices').append(errorNotice(ev, ai, userNode)); scrollDown(true);
       }
     }, ac.signal);
+    if (!ok && !failed) throw new Error('The connection dropped before the answer finished.');
   } catch (err) {
-    if (err.name !== 'AbortError') { body.innerHTML = ''; notice(ai, esc(err.message), true); }
+    if (err.name !== 'AbortError') {
+      body.innerHTML = ''; ai.classList.add('failed');
+      if (ai.querySelector('.who b').textContent === 'Routing…') ai.querySelector('.who').hidden = true;
+      ai.querySelector('.notices').append(errorNotice({ code: 'network', message: err.message }, ai, userNode)); scrollDown(true);
+    }
   } finally {
     if (edit) {
       if (ok) later.forEach((n) => n.remove());
@@ -488,7 +508,6 @@ function setView(v) {
   state.view = v;
   $('#chat-view').hidden = v !== 'chat'; $('#compare-view').hidden = v !== 'compare';
   $('#open-picker').style.visibility = v === 'chat' ? '' : 'hidden';
-  $('#priority').style.visibility = v === 'chat' ? '' : 'hidden';
   syncShareButton();
   $('#input').placeholder = v === 'compare' ? (matchMedia('(max-width: 820px)').matches ? 'One prompt, every model…' : 'One prompt, every model you picked…') : $('#input').placeholder;
   if (v === 'compare') renderCompare(); else renderPill();
@@ -536,7 +555,9 @@ async function runCompare(text) {
   const secs = (ms) => `${(ms / 1000).toFixed(1)}s`;
   try {
     await stream('/api/compare', { message: text, models: ids, images, files }, (ev) => {
-      const lane = L[ev.lane]; const body = lane.node.querySelector('.body'); const stats = lane.node.querySelector('.stats');
+      const lane = L[ev.lane];
+      if (!lane) { if (ev.type === 'error') toast(ev.message); return; }
+      const body = lane.node.querySelector('.body'); const stats = lane.node.querySelector('.stats');
       if (ev.type === 'text') {
         if (!lane.first) lane.first = performance.now() - t0;
         lane.raw += ev.text; body.innerHTML = md(lane.raw);
@@ -550,8 +571,10 @@ async function runCompare(text) {
         const go = el('<button class="ghost-btn lane-continue">Continue in chat →</button>');
         go.onclick = () => continueFromCompare(ev.compareId, ev.lane, go);
         lane.node.append(go);
-      } else if (ev.type === 'error') body.innerHTML = `<div class="notice bad">${esc(ev.message)}</div>`;
+        if (ev.cutOff) lane.node.querySelector('.notices').append(el(`<div class="notice">${esc(ev.cutOff)}</div>`));
+      } else if (ev.type === 'error') { lane.failed = true; body.innerHTML = `<div class="notice bad">${esc(ev.message)}</div>`; }
     }, ac.signal);
+    for (const l of L) if (!l.done && !l.failed) l.node.querySelector('.body').innerHTML = '<div class="notice bad">The connection dropped before this answer finished.</div>';
     const finished = L.filter((l) => l.done);
     if (finished.length > 1) {
       const win = finished.reduce((a, b) => (a.done < b.done ? a : b));
@@ -580,7 +603,7 @@ $('#new-chat').onclick = newChat;
 
 const input = $('#input');
 function autosize() { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, 220)}px`; }
-input.addEventListener('input', () => { autosize(); previewRoute(); });
+input.addEventListener('input', () => { autosize(); previewRoute(); if (state.view === 'chat') localStorage.sbDraft = input.value; });
 input.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#composer').requestSubmit(); }
 });
@@ -589,7 +612,7 @@ $('#composer').onsubmit = (e) => {
   if (state.streaming) return stopStreaming();
   const text = input.value.trim();
   if (!text && !state.images.length && !state.docs.length) return;
-  input.value = ''; autosize(); $('#route-hint').innerHTML = '';
+  input.value = ''; autosize(); $('#route-hint').innerHTML = ''; localStorage.removeItem('sbDraft');
   state.view === 'compare' ? runCompare(text) : send(text);
 };
 for (const b of document.querySelectorAll('.starters button')) b.onclick = () => { input.value = b.textContent; autosize(); previewRoute(); input.focus(); };
@@ -771,12 +794,31 @@ async function boot() {
   renderAccount(); renderPill(); await loadConversations();
   const up = new URLSearchParams(location.search).get('upgraded');
   if (up) { toast(`Welcome to ${plans[up]?.name ?? up}. Your credits are topped up.`); history.replaceState(null, '', '/'); }
+  if (localStorage.sbDraft && !input.value) { input.value = localStorage.sbDraft; autosize(); }
   input.focus();
+}
+
+// Say when the network goes and comes back; surface anything that slipped through.
+addEventListener('offline', () => toast("You're offline."));
+addEventListener('online', () => toast('Back online.'));
+addEventListener('unhandledrejection', (e) => { if (e.reason?.name !== 'AbortError') toast(e.reason?.message || 'Something went wrong.'); });
+
+function unreachable() {
+  const n = el(`<section class="auth"><div class="auth-card"><div class="brand big"><span class="logo"></span>Switchboard</div>
+    <p class="muted" style="margin-top:24px">Can't reach Switchboard right now.</p><button class="primary">Try again</button></div></section>`);
+  n.querySelector('button').onclick = () => location.reload();
+  $('#auth').hidden = true; $('#app').hidden = true; document.body.append(n);
 }
 
 (async () => {
   if (resetToken) { $('#auth').hidden = false; return; } // a reset link always shows the reset form
-  try { state.me = await api('/api/me'); await boot(); }
-  catch { $('#auth').hidden = false; }
+  try { state.me = await api('/api/me'); }
+  catch (e) { if (!e.status || e.status >= 500) return unreachable(); }
+  if (!state.me) {
+    $('#auth').hidden = false;
+    if (sessionStorage.sbExpired) { delete sessionStorage.sbExpired; setMode('login'); $('#auth-error').textContent = 'Your session ended. Sign in again.'; }
+  } else {
+    try { await boot(); } catch { return unreachable(); }
+  }
   await verifyFromLink();
 })();
