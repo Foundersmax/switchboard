@@ -62,44 +62,82 @@ async function stream(path, body, onEvent, signal) {
 
 // --- Helpers -----------------------------------------------------------------
 
-// While a model thinks: silk-like wave lines held inside a sphere, drawn in the text colour.
-// Each line is pinned at the sphere's rim; travelling waves ripple through the middle.
-// The same thing, larger and calmer, is the hero on the sign-in and empty screens, leaning toward the cursor.
+// While a model thinks: a wireframe sphere that turns and breathes, drawn in the text colour,
+// with sparks of light running along its links from node to node, like calls being put
+// through a switchboard; a node glows for a moment as a spark arrives.
+// The same mesh, larger and denser, is the hero on the sign-in and empty screens; it leans toward the cursor.
 const THINKING = '<span class="thinking"><canvas class="orb" aria-hidden="true"></canvas><span class="think-text">Thinking</span></span>';
 const orb = (() => {
+  const meshes = {};
+  function mesh(N) {
+    if (meshes[N]) return meshes[N];
+    const pts = []; const links = [];
+    for (let i = 0; i < N; i++) { // evenly spread points (Fibonacci sphere)
+      const y = 1 - (2 * (i + 0.5)) / N; const r = Math.sqrt(1 - y * y); const a = i * Math.PI * (3 - Math.sqrt(5));
+      pts.push([Math.cos(a) * r, y, Math.sin(a) * r]);
+    }
+    const d2 = (p, q) => (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2;
+    pts.forEach((p, i) => pts.map((q, j) => [j, d2(p, q)]).filter(([j]) => j > i).sort((x, y) => x[1] - y[1]).slice(0, 3).forEach(([j]) => links.push([i, j])));
+    const near = pts.map(() => []); // which links touch each node, so a spark can hop on
+    links.forEach(([i, j], n) => { near[i].push(n); near[j].push(n); });
+    return (meshes[N] = { pts, links, near });
+  }
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const tilt = { x: 0, y: 0, tx: 0, ty: 0 };
-  addEventListener('pointermove', (e) => { tilt.tx = (e.clientX / innerWidth - 0.5) * 2; tilt.ty = (e.clientY / innerHeight - 0.5) * 2; }, { passive: true });
+  addEventListener('pointermove', (e) => { tilt.tx = (e.clientX / innerWidth - 0.5) * 1.2; tilt.ty = (e.clientY / innerHeight - 0.5) * 1.2; }, { passive: true });
   let running = false;
   function draw(c, now, ink) {
     const size = c.clientWidth; const dpr = devicePixelRatio || 1;
     if (c.width !== Math.round(size * dpr)) c.width = c.height = Math.round(size * dpr);
     const hero = c.classList.contains('hero');
+    const { pts, links, near } = mesh(hero ? 260 : 80);
     const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, size, size);
-    const t = now / 1000 * (hero ? 0.55 : 1.6); const h = size / 2; const R = size * (hero ? 0.42 : 0.4);
-    const lines = hero ? 30 : 11; const steps = hero ? 64 : 28;
-    const lean = hero ? tilt.x : 0; const swell = 1 + (hero ? tilt.y * 0.25 : 0);
-    const amp = (hero ? 0.11 : 0.16) * swell * (1 + 0.25 * Math.sin(t * 0.7)); // the whole surface breathes
-    g.strokeStyle = ink; g.lineWidth = hero ? 1 : 1.1; g.lineCap = 'round';
-    for (let i = 0; i < lines; i++) {
-      const v = -1 + (2 * (i + 0.5)) / lines; const w = Math.sqrt(1 - v * v); // half-width of this slice
-      g.globalAlpha = 0.08 + 0.72 * w ** 1.6;
-      g.beginPath();
-      for (let k = 0; k <= steps; k++) {
-        const u = -1 + (2 * k) / steps; const pin = Math.cos((u * Math.PI) / 2); // 0 at the rim, 1 in the middle
-        const wave = 0.6 * Math.sin(u * 3.1 + t * 1.3 + v * 4.2) + 0.4 * Math.sin(u * 5.3 - t * 0.9 + v * 2.1 + 1.7) + (hero ? 0.08 : 0.2) * Math.sin(u * 9 + t * 2.1 - v * 6);
-        const x = h + u * w * R;
-        const y = h + v * R + R * amp * w * pin * wave + lean * u * w * R * 0.18;
-        k ? g.lineTo(x, y) : g.moveTo(x, y);
-      }
-      g.stroke();
+    const t = now / 1000 * (hero ? 0.35 : 1); const h = size / 2; const R = size * (hero ? 0.4 : 0.36);
+    const A = t * 0.9 + (hero ? tilt.x : 0); const B = t * 0.55 + 0.6 + (hero ? tilt.y : 0);
+    const ca = Math.cos(A); const sa = Math.sin(A); const cb = Math.cos(B); const sb = Math.sin(B);
+    const P = pts.map(([x, y, z], i) => {
+      const k = 1 + (hero ? 0.07 : 0.13) * Math.sin(t * 2.4 + i * 1.7) * Math.sin(t * 0.8 + y * 3); // the mesh breathes unevenly
+      x *= k; y *= k; z *= k;
+      const X = x * ca + z * sa; const Z1 = -x * sa + z * ca;
+      const Y = y * cb - Z1 * sb; const Z = y * sb + Z1 * cb;
+      return [h + X * R, h + Y * R, Math.max(-1, Math.min(1, Z))];
+    });
+    g.strokeStyle = g.fillStyle = ink; g.lineWidth = hero ? 0.5 : 0.6;
+    for (const [i, j] of links) {
+      g.globalAlpha = 0.04 + 0.4 * (((P[i][2] + P[j][2]) / 2 + 1) / 2) ** 2;
+      g.beginPath(); g.moveTo(P[i][0], P[i][1]); g.lineTo(P[j][0], P[j][1]); g.stroke();
     }
-    // Soften the rim: fade everything out toward the edge of the sphere.
-    g.globalAlpha = 1; g.globalCompositeOperation = 'destination-in';
-    const fade = g.createRadialGradient(h, h, R * 0.45, h, h, R * 1.08);
-    fade.addColorStop(0, '#000'); fade.addColorStop(1, '#0000');
-    g.fillStyle = fade; g.fillRect(0, 0, size, size);
-    g.globalCompositeOperation = 'source-over';
+    for (const [x, y, z] of P) { g.globalAlpha = 0.1 + 0.6 * (z + 1) / 2; g.beginPath(); g.arc(x, y, 0.4 + (hero ? 0.8 : 0.7) * (z + 1) / 2, 0, 7); g.fill(); }
+
+    // Sparks: each runs along one link, then hops to a neighbouring link at the far node.
+    const hop = hero ? 900 : 380; const want = hero ? 16 : 5;
+    c.sparks ??= []; c.lit ??= new Map();
+    while (c.sparks.length < want) { const l = (Math.random() * links.length) | 0; c.sparks.push({ l, from: links[l][0], t0: now - Math.random() * hop }); }
+    for (const s of c.sparks) {
+      let k = (now - s.t0) / hop;
+      while (k >= 1) { // arrived: light the node and go on along another link
+        const [a, b] = links[s.l]; const at = s.from === a ? b : a;
+        c.lit.set(at, s.t0 + hop);
+        const next = near[at].filter((n) => n !== s.l); s.l = next[(Math.random() * next.length) | 0] ?? s.l; s.from = at; s.t0 += hop; k -= 1;
+      }
+      const [a, b] = links[s.l]; const p = P[s.from]; const q = P[s.from === a ? b : a];
+      const ease = k * k * (3 - 2 * k); const tail = Math.max(0, ease - 0.35);
+      const x = p[0] + (q[0] - p[0]) * ease; const y = p[1] + (q[1] - p[1]) * ease; const z = (p[2] + (q[2] - p[2]) * ease + 1) / 2;
+      g.globalAlpha = 0.25 + 0.75 * z ** 1.5; g.lineWidth = hero ? 1.2 : 1;
+      g.beginPath(); g.moveTo(p[0] + (q[0] - p[0]) * tail, p[1] + (q[1] - p[1]) * tail); g.lineTo(x, y); g.stroke(); // a short comet tail
+      g.shadowColor = ink; g.shadowBlur = hero ? 12 : 6;
+      g.beginPath(); g.arc(x, y, (hero ? 2 : 1.4) * (0.6 + 0.4 * z), 0, 7); g.fill();
+      g.shadowBlur = 0;
+    }
+    // Nodes a spark just reached glow and fade.
+    for (const [i, at] of c.lit) {
+      const age = (now - at) / 700;
+      if (age > 1 || age < 0) { if (age > 1) c.lit.delete(i); continue; }
+      const [x, y, z] = P[i]; const glow = (1 - age) ** 2 * (0.3 + 0.7 * (z + 1) / 2);
+      g.globalAlpha = glow * 0.35; g.beginPath(); g.arc(x, y, (hero ? 7 : 4) * (0.5 + age), 0, 7); g.fill();
+      g.globalAlpha = glow; g.beginPath(); g.arc(x, y, hero ? 2 : 1.5, 0, 7); g.fill();
+    }
+    g.globalAlpha = 1;
     if (hero) return;
     // After a couple of seconds, say how long it has been thinking.
     c.t0 ??= now;
