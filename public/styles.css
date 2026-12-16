@@ -491,3 +491,8 @@ td.n, th.n { text-align: right; }
 .file-btn:focus-within { outline: 2px solid var(--accent-line); outline-offset: 2px; }
 .file-btn.busy { opacity: .6; pointer-events: none; }
 #project-form { grid-template-columns: minmax(0, 1fr); }
+
+/* Temporary chats: nothing to retry, branch, edit or share, and the box says so */
+.temporary [data-a=retry], .temporary [data-a=branch], .temporary .msg.user .edit { display: none; }
+.temporary .composer-box { border-style: dashed; border-color: var(--line-2); }
+.temp-btn[aria-pressed="true"] { color: var(--signal); }
