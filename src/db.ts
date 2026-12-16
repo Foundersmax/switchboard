@@ -50,6 +50,8 @@ export function openDb(path: string): DB {
   // Added after launch: pinned chats.
   const ccols = (db.prepare('PRAGMA table_info(conversations)').all() as any[]).map((c) => c.name);
   if (!ccols.includes('pinned')) db.exec('ALTER TABLE conversations ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0');
+  // Added after launch: archived chats. 0 when not archived, else when it was archived.
+  if (!ccols.includes('archived')) db.exec('ALTER TABLE conversations ADD COLUMN archived INTEGER NOT NULL DEFAULT 0');
   const ucols2 = (db.prepare('PRAGMA table_info(users)').all() as any[]).map((c) => c.name);
   // Added after launch: email verification. Accounts that existed before it count as verified.
   if (!ucols2.includes('verified')) {
