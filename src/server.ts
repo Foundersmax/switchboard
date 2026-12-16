@@ -36,6 +36,7 @@ export const SECURITY_HEADERS: Record<string, string> = {
 
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8' };
 const SYSTEM = 'You are a helpful assistant inside Switchboard, a multi-model AI workspace. Answer clearly; use Markdown where it helps.';
+const MAX_TEMP_TURNS = 200; // messages a temporary chat may carry
 const MAX_BODY = 48 * 1024 * 1024; // images and PDFs ride in the body as base64
 const MAX_COMPARE = 4;
 // Compare answers are kept briefly so one can become a chat. Kept on the server, never sent back
@@ -529,6 +530,36 @@ export function createApp(opts: AppOptions = {}) {
         } else send(ev);
       }
       if (!finished && !history(convId).length) db.prepare('DELETE FROM conversations WHERE id = ?').run(convId);
+      res.end();
+    },
+
+    // A temporary chat: the browser holds the thread and sends it each turn; nothing is saved
+    // but the usage record that billing needs. Projects, retries, branches and shares don't apply.
+    'POST /api/chat/temporary': async (req, res) => {
+      const u = authed(req); limit(u.id);
+      const b = await parse(req);
+      const text = String(b.message ?? '').trim();
+      const images = cleanImages(b.images);
+      const files = await cleanFiles(b.files);
+      if (!text && !images && !files) throw new HttpError(400, 'Say something first.');
+      const raw = Array.isArray(b.history) ? b.history : [];
+      if (raw.length > MAX_TEMP_TURNS) throw new HttpError(400, 'This temporary chat is too long. Start a new one.');
+      if (raw.length % 2) throw new HttpError(400, 'This temporary chat could not be continued. Start a new one.');
+      const history: Msg[] = [];
+      for (const [i, m] of raw.entries()) {
+        const role = i % 2 ? 'assistant' : 'user';
+        if (m?.role !== role || typeof m.content !== 'string') throw new HttpError(400, 'This temporary chat could not be continued. Start a new one.');
+        history.push(role === 'user'
+          ? { role, content: m.content, images: cleanImages(m.images), files: await cleanFiles(m.files) }
+          : { role, content: m.content });
+      }
+      const ac = new AbortController();
+      res.on('close', () => ac.abort());
+      const send = sse(res);
+      const messages: Msg[] = [...history, { role: 'user', content: text, images, files }];
+      for await (const ev of run(ctx, { user: u, model: String(b.model ?? 'auto'), priority: b.priority as Priority, messages, system: systemFor(SYSTEM, u), signal: ac.signal })) {
+        if (ev.type === 'done') { const { text: _t, ...rest } = ev; send(rest); } else send(ev);
+      }
       res.end();
     },
 

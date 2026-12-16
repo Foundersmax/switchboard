@@ -354,6 +354,7 @@ async function loadConversations() {
 }
 
 function newChat() {
+  if (!leaveTemporary()) return;
   stopStreaming(); stopSpeaking(); stopDictation();
   state.conversationId = null; renderEmptyTitle();
   $('#messages').innerHTML = ''; $('#empty').hidden = false; orb();
@@ -362,6 +363,7 @@ function newChat() {
 }
 
 async function openConversation(id) {
+  if (!leaveTemporary()) return;
   stopStreaming(); stopSpeaking();
   const c = await api(`/api/conversations/${id}`);
   state.conversationId = id; setView('chat'); setProject(c.project_id ?? null);
@@ -648,9 +650,11 @@ async function send(text, retry, edit, again) {
   try {
     const payload = again ? again.payload : retry
       ? { conversationId: state.conversationId, model: retry.model, priority: state.priority, retry: true }
+      : state.temporary ? { model: state.model, priority: state.priority, message: text, images, files, history: state.tempHistory.slice() }
       : { conversationId: state.conversationId, model: state.model, priority: state.priority, message: text, images, files, editFrom: edit ? Number(edit.dataset.id) : undefined, projectId: state.conversationId ? undefined : state.project ?? undefined };
     ai.payload = payload;
-    await stream('/api/chat', payload, (ev) => {
+    const temporary = !!payload.history; // the browser holds a temporary chat; the server keeps nothing
+    await stream(temporary ? '/api/chat/temporary' : '/api/chat', payload, (ev) => {
       if (ev.type === 'conversation') { if (!state.conversationId) { state.conversationId = ev.id; loadConversations(); } }
       else if (ev.type === 'route') setWho(ai, { label: ev.label, provider: ev.provider }, ev.reason !== 'your pick' ? ev.reason : '');
       else if (ev.type === 'failover') notice(ai, `${esc(ev.from)} is unavailable right now, so ${esc(ev.to)} picked this up.`);
@@ -658,13 +662,14 @@ async function send(text, retry, edit, again) {
       else if (ev.type === 'text') { raw += ev.text; frame ||= requestAnimationFrame(paint); }
       else if (ev.type === 'done') {
         ok = true;
+        if (temporary && state.temporary) state.tempHistory.push({ role: 'user', content: payload.message, images: payload.images, files: payload.files }, { role: 'assistant', content: raw });
         if (ev.userMessageId && userNode) userNode.dataset.id = ev.userMessageId;
         if (ev.assistantMessageId) ai.dataset.id = ev.assistantMessageId;
         if (edit) loadConversations();
         const total = ev.input + ev.cacheRead + ev.cacheWrite + ev.output;
         ai.querySelector('.cost').textContent = `${plural(ev.credits, 'credit')} · ${plural(total, 'token')}${ev.cacheRead ? ` · ${fmt(ev.cacheRead)} cached` : ''}`;
         state.me.credits = ev.balance; renderAccount();
-        if (ev.cutOff) notice(ai, `${esc(ev.cutOff)}. What arrived is saved.`);
+        if (ev.cutOff) notice(ai, `${esc(ev.cutOff)}.${temporary ? '' : ' What arrived is saved.'}`);
         // Earlier turns' alternatives are let go once the chat moves on; the new turn may have its own.
         for (const n of document.querySelectorAll('.msg.ai')) if (n !== ai) setVariants(n, null);
         setVariants(ai, ev.variants);
@@ -920,7 +925,10 @@ $('#open-usage').onclick = openUsage;
 
 // --- Share links -----------------------------------------------------------------
 
-function syncShareButton() { $('#open-share').hidden = !(state.view === 'chat' && state.conversationId); }
+function syncShareButton() {
+  $('#open-share').hidden = !(state.view === 'chat' && state.conversationId);
+  $('#temp-toggle').hidden = !(state.view === 'chat' && !state.conversationId);
+}
 
 async function openShare() {
   const id = state.conversationId;
@@ -1067,6 +1075,32 @@ function speak(node) {
 }
 addEventListener('pagehide', () => { if (speech) speechSynthesis.cancel(); });
 
+// --- Temporary chats ----------------------------------------------------------------
+// The thread lives only in this tab and is sent with each message; the server saves nothing but usage.
+state.temporary = false; state.tempHistory = [];
+function renderTemporary() {
+  $('#app').classList.toggle('temporary', state.temporary);
+  const b = $('#temp-toggle'); b.setAttribute('aria-pressed', String(state.temporary));
+  b.title = state.temporary ? 'End temporary chat' : 'Temporary chat: not saved to your history';
+  input.placeholder = state.temporary ? 'Temporary message, not saved…' : 'Message any model…  (/ for saved prompts)';
+  renderEmptyTitle(); syncShareButton();
+}
+/** Ends a temporary chat, asking first if it has anything in it. False if the person wants to stay. */
+function leaveTemporary() {
+  if (!state.temporary) return true;
+  if (state.tempHistory.length && !confirm("End this temporary chat? It isn't saved anywhere.")) return false;
+  state.temporary = false; state.tempHistory = []; renderTemporary();
+  return true;
+}
+function toggleTemporary() {
+  if (state.temporary) { if (leaveTemporary()) newChat(); return; }
+  if (state.project) setProject(null); // a temporary chat belongs to no project
+  newChat(); if (state.conversationId) return; // the person chose to stay where they were
+  state.temporary = true; renderTemporary(); loadConversations(); input.focus();
+}
+$('#temp-toggle').onclick = toggleTemporary;
+addEventListener('beforeunload', (e) => { if (state.temporary && state.tempHistory.length) e.preventDefault(); });
+
 // --- Projects --------------------------------------------------------------------
 // A project groups chats; its instructions go to every chat inside it.
 state.projects = [];
@@ -1083,6 +1117,11 @@ function setProject(id) {
 }
 function renderEmptyTitle() {
   const p = currentProject(); const sub = $('#empty-sub');
+  if (state.temporary) {
+    $('#empty-title').textContent = 'Temporary chat'; sub.hidden = false;
+    sub.textContent = "Not saved to your history or search, and gone when you leave. Your custom instructions still apply.";
+    return;
+  }
   $('#empty-title').textContent = p ? p.name : 'What do you want to work on?';
   sub.hidden = !p;
   if (!p) return;
@@ -1317,6 +1356,7 @@ const ICON = {
   share: '<path d="M12 3v13M7 8l5-5 5 5"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/>',
   out: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  ghost: '<path d="M12 3a7 7 0 0 0-7 7v10l2.3-1.7L9.7 20 12 18.3 14.3 20l2.4-1.7L19 20V10a7 7 0 0 0-7-7Z"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
   prompt: '<path d="M4 17l6-6-6-6M12 19h8"/>',
   theme: '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor"/>',
@@ -1340,6 +1380,7 @@ function palCommands() {
   const cmds = [
     { group: 'Actions', icon: 'new', label: 'New chat', hint: '⌘J', run: newChat },
     ...(Recognition ? [{ group: 'Actions', icon: 'mic', label: 'Dictate a message', run: () => setTimeout(startDictation, 50) }] : []),
+    { group: 'Actions', icon: 'ghost', label: state.temporary ? 'End temporary chat' : 'Start a temporary chat', run: toggleTemporary },
     { group: 'Actions', icon: 'folder', label: 'New project', run: () => openProjectDialog() },
     { group: 'Actions', icon: 'compare', label: 'Compare models', run: () => $('#open-compare').click() },
     { group: 'Actions', icon: 'model', label: 'Choose a model…', run: openPicker },
