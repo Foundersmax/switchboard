@@ -24,6 +24,7 @@ It runs with no keys: providers without a key give clearly labelled demo replies
 - **Custom instructions.** Tell Switchboard once who you are and how you like answers; every model gets it, in chat and Compare.
 - **Chat search.** Search every chat by title or by anything said in it; matches are highlighted with a snippet.
 - **Command menu.** ⌘K (Ctrl+K) opens one box for everything: jump to any chat by title or content, switch model, start a chat, open Compare, settings or billing, all from the keyboard.
+- **Light, dark or system.** Pick an appearance in Settings or from ⌘K. It is remembered on the device and applied before the page draws, so it never flashes.
 - **Readable code.** Code blocks show their language, copy in one click, and are highlighted in black and white (weight and shade, not colour) for JavaScript/TypeScript, Python, Go, Rust, C-family, Ruby, shell, SQL, CSS, YAML and HTML.
 - **Chat menu.** Rename, pin to the top, export as Markdown, or delete any chat from the sidebar.
 - **Installable.** Add it to a home screen or dock and it runs in its own window. Offline it still opens, says so, and reconnects by itself.

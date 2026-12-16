@@ -10,6 +10,7 @@
   <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   <meta name="apple-mobile-web-app-title" content="Switchboard">
+  <script src="/theme.js"></script>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -118,6 +119,12 @@
   <!-- Usage & plans -->
   <dialog id="settings" class="modal" aria-label="Settings">
     <div class="modal-head"><h3>Settings</h3><button class="x" data-close aria-label="Close">✕</button></div>
+    <div class="settings appearance">
+      <h4 id="theme-label">Appearance</h4>
+      <div class="theme-pick" role="radiogroup" aria-labelledby="theme-label">
+        <button type="button" role="radio" data-theme-choice="system">System</button><button type="button" role="radio" data-theme-choice="light">Light</button><button type="button" role="radio" data-theme-choice="dark">Dark</button>
+      </div>
+    </div>
     <form id="settings-form" class="settings">
       <h4>Custom instructions</h4>
       <p class="muted">Every model reads these before each chat. Say who you are and how you like answers.</p>
