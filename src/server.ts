@@ -7,7 +7,7 @@ import { openDb, type DB } from './db.ts';
 import { loadCatalog, tierAllows } from './catalog.ts';
 import { buildRegistry, type Registry } from './providers/index.ts';
 import { createSession, endSession, getUser, login, setPlan, signup, userFromToken, type User, setInstructions, systemFor, changePassword, confirmDelete, deleteUser, createReset, useReset, createVerification, useVerification } from './auth.ts';
-import { listProjects, ownProject, saveProject, deleteProject, withProject } from './projects.ts';
+import { listProjects, ownProject, saveProject, deleteProject, withProject, listProjectFiles, addProjectFiles, removeProjectFile, projectAttachments, withProjectFiles } from './projects.ts';
 import { listPrompts, savePrompt, deletePrompt } from './prompts.ts';
 import { mailer, type Mailer } from './mail.ts';
 import { adminStats, isAdmin } from './admin.ts';
@@ -264,7 +264,7 @@ export function createApp(opts: AppOptions = {}) {
       }));
       const usage = db.prepare('SELECT model, provider, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, credits, created FROM usage WHERE user_id = ? ORDER BY id').all(u.id);
       const prompts = listPrompts(db, u.id).map(({ title, body }) => ({ title, body }));
-      json(res, 200, { exported: new Date().toISOString(), account, conversations, projects: listProjects(db, u.id).map(({ name, instructions }) => ({ name, instructions })), prompts, usage },
+      json(res, 200, { exported: new Date().toISOString(), account, conversations, projects: listProjects(db, u.id).map(({ id, name, instructions }) => ({ name, instructions, files: projectAttachments(db, id) })), prompts, usage },
         { 'content-disposition': `attachment; filename="switchboard-export-${new Date().toISOString().slice(0, 10)}.json"`, 'cache-control': 'no-store' });
     },
     'DELETE /api/me': async (req, res) => {
@@ -290,6 +290,16 @@ export function createApp(opts: AppOptions = {}) {
     'PUT /api/projects/:id': async (req, res, [id]) => {
       const u = authed(req); const b = await parse(req);
       json(res, 200, saveProject(db, u.id, { id: Number(id), name: b.name, instructions: b.instructions }));
+    },
+    'GET /api/projects/:id/files': (req, res, [id]) => json(res, 200, { files: listProjectFiles(db, authed(req).id, Number(id)) }),
+    'POST /api/projects/:id/files': async (req, res, [id]) => {
+      const u = authed(req); limit(u.id); const b = await parse(req);
+      const files = await cleanFiles(b.files);
+      if (!files) throw new HttpError(400, 'Choose a file to add.');
+      json(res, 201, { files: addProjectFiles(db, u.id, Number(id), files) });
+    },
+    'DELETE /api/projects/:id/files/:fileId': (req, res, [id, fileId]) => {
+      const u = authed(req); removeProjectFile(db, u.id, Number(id), Number(fileId)); json(res, 200, { files: listProjectFiles(db, u.id, Number(id)) });
     },
     'DELETE /api/projects/:id': (req, res, [id]) => {
       deleteProject(db, authed(req).id, Number(id)); json(res, 200, { ok: true });
@@ -485,7 +495,8 @@ export function createApp(opts: AppOptions = {}) {
 
       let routeInfo: GatewayEvent | undefined;
       let finished = false;
-      const project = db.prepare('SELECT p.name, p.instructions FROM projects p JOIN conversations c ON c.project_id = p.id WHERE c.id = ?').get(convId) as any;
+      const project = db.prepare('SELECT p.id, p.name, p.instructions FROM projects p JOIN conversations c ON c.project_id = p.id WHERE c.id = ?').get(convId) as any;
+      if (project) messages = withProjectFiles(messages, projectAttachments(db, project.id));
       for await (const ev of run(ctx, { user: u, model: String(b.model ?? 'auto'), priority: b.priority as Priority, messages, system: withProject(systemFor(SYSTEM, u), project), signal: ac.signal })) {
         if (ev.type === 'route') routeInfo = ev;
         if (ev.type === 'done') {

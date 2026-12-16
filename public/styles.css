@@ -487,3 +487,7 @@ td.n, th.n { text-align: right; }
 .msg.ai.speaking .actions { opacity: 1; }
 .msg.ai.speaking [data-a=speak] { color: var(--signal); }
 @media (prefers-reduced-motion: reduce) { .mic.on { animation: none; } }
+.file-btn { justify-self: start; cursor: pointer; }
+.file-btn:focus-within { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.file-btn.busy { opacity: .6; pointer-events: none; }
+#project-form { grid-template-columns: minmax(0, 1fr); }

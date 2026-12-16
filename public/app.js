@@ -835,21 +835,24 @@ async function addFiles(files) {
       state.images.push({ mediaType: f.type, data: url.split(',')[1], url });
       continue;
     }
-    const isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
-    const isText = TEXT_TYPE.test(f.type) || TEXT_EXT.test(f.name);
-    if (!isPdf && !isText) { toast(`${f.name}: attach images, PDFs or text files.`); continue; }
     if (state.docs.length >= 4) { toast('Up to 4 files per message.'); continue; }
-    if (isPdf) {
-      if (f.size > 10e6) { toast(`${f.name} is over 10 MB.`); continue; }
-      const url = await read(f, 'readAsDataURL');
-      state.docs.push({ name: f.name, mediaType: 'application/pdf', data: url.split(',')[1], size: f.size });
-    } else {
-      if (f.size > 1e6) { toast(`${f.name} is over 1 MB.`); continue; }
-      const text = await read(f, 'readAsText');
-      state.docs.push({ name: f.name, mediaType: TEXT_TYPE.test(f.type) ? f.type : 'text/plain', text, size: f.size });
-    }
+    const doc = await readDoc(f, 'attach images, PDFs or text files');
+    if (doc) state.docs.push(doc);
   }
   renderAttachments(); previewRoute();
+}
+/** A PDF or text file read for upload, or null (with a toast saying why). */
+async function readDoc(f, kinds = 'only PDFs and text files work here') {
+  const isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+  const isText = TEXT_TYPE.test(f.type) || TEXT_EXT.test(f.name);
+  if (!isPdf && !isText) { toast(`${f.name}: ${kinds}.`); return null; }
+  if (isPdf) {
+    if (f.size > 10e6) { toast(`${f.name} is over 10 MB.`); return null; }
+    const url = await read(f, 'readAsDataURL');
+    return { name: f.name, mediaType: 'application/pdf', data: url.split(',')[1], size: f.size };
+  }
+  if (f.size > 1e6) { toast(`${f.name} is over 1 MB.`); return null; }
+  return { name: f.name, mediaType: TEXT_TYPE.test(f.type) ? f.type : 'text/plain', text: await read(f, 'readAsText'), size: f.size };
 }
 function renderAttachments() {
   const box = $('#attachments'); box.innerHTML = '';
@@ -1071,7 +1074,7 @@ state.project = Number(localStorage.sbProject) || null;
 const currentProject = () => state.projects.find((p) => p.id === state.project) ?? null;
 async function loadProjects() {
   try { state.projects = (await api('/api/projects')).projects; } catch { return; }
-  if (state.project && !currentProject()) setProject(null);
+  if (state.project && !currentProject()) setProject(null); else renderEmptyTitle();
 }
 function setProject(id) {
   state.project = id || null;
@@ -1082,7 +1085,10 @@ function renderEmptyTitle() {
   const p = currentProject(); const sub = $('#empty-sub');
   $('#empty-title').textContent = p ? p.name : 'What do you want to work on?';
   sub.hidden = !p;
-  if (p) sub.textContent = p.instructions ? `New chats here follow this project's instructions: “${p.instructions.replace(/\s+/g, ' ').slice(0, 120)}${p.instructions.length > 120 ? '…' : ''}”` : 'Chats you start here stay together. Add instructions to shape every answer in this project.';
+  if (!p) return;
+  const files = p.files ? ` Every chat here can read its ${plural(p.files, 'file')}.` : '';
+  sub.textContent = p.instructions ? `New chats here follow this project's instructions: “${p.instructions.replace(/\s+/g, ' ').slice(0, 120)}${p.instructions.length > 120 ? '…' : ''}”${files}`
+    : files ? files.trim() : 'Chats you start here stay together. Add instructions or files to shape every answer in this project.';
 }
 function enterProject(id) { setProject(id); newChat(); }
 function leaveProject() { setProject(null); newChat(); }
@@ -1118,8 +1124,45 @@ function openProjectDialog(p = null) {
   $('#project-heading').textContent = p ? 'Edit project' : 'New project';
   $('#project-save').textContent = p ? 'Save' : 'Create project';
   $('#project-delete').hidden = !p;
+  projectFiles = []; pendingFiles = []; renderProjectFiles();
+  if (p?.files) api(`/api/projects/${p.id}/files`).then((r) => { if (editingProject === p) { projectFiles = r.files; renderProjectFiles(); } }, () => {});
   $('#project-dialog').showModal(); f.name.focus();
 }
+
+// Files: saved right away when editing; held until the project exists when creating.
+let projectFiles = [], pendingFiles = [];
+const fileInfo = (f) => (f.pages ? plural(f.pages, 'page') : f.chars !== undefined ? (f.chars < 1000 ? plural(f.chars, 'character') : `${fmt(Math.round(f.chars / 1000))}k characters`) : `${fmt(Math.max(1, Math.round(f.size / 1024)))} KB`);
+function renderProjectFiles() {
+  const list = $('#project-file-list'); list.innerHTML = '';
+  for (const f of [...projectFiles, ...pendingFiles]) {
+    const li = el('<li><div class="prompt-text"><b></b><span class="muted"></span></div><button type="button" class="link danger">Remove</button></li>');
+    li.querySelector('b').textContent = f.name; li.querySelector('span').textContent = fileInfo(f);
+    const rm = li.querySelector('button'); rm.setAttribute('aria-label', `Remove ${f.name}`);
+    rm.onclick = async () => {
+      if (!f.id) { pendingFiles = pendingFiles.filter((x) => x !== f); return renderProjectFiles(); }
+      try { projectFiles = (await api(`/api/projects/${editingProject.id}/files/${f.id}`, undefined, 'DELETE')).files; renderProjectFiles(); toast(`Removed ${f.name}.`); loadConversations(); }
+      catch (err) { toast(err.message); }
+    };
+    list.append(li);
+  }
+  list.hidden = !list.children.length;
+}
+async function uploadProjectFiles(projectId, docs) {
+  let files = [];
+  for (let i = 0; i < docs.length; i += 4) files = (await api(`/api/projects/${projectId}/files`, { files: docs.slice(i, i + 4).map(({ size, ...d }) => d) })).files;
+  return files;
+}
+$('#project-file-input').onchange = async (e) => {
+  const docs = (await Promise.all([...e.target.files].map((f) => readDoc(f)))).filter(Boolean);
+  e.target.value = '';
+  if (!docs.length) return;
+  if (projectFiles.length + pendingFiles.length + docs.length > 10) return toast('A project can hold up to 10 files.');
+  if (!editingProject) { pendingFiles.push(...docs); return renderProjectFiles(); }
+  const label = $('.file-btn'); label.classList.add('busy');
+  try { projectFiles = await uploadProjectFiles(editingProject.id, docs); renderProjectFiles(); toast(docs.length === 1 ? `Added ${docs[0].name}.` : `Added ${docs.length} files.`); loadConversations(); }
+  catch (err) { toast(err.message); }
+  finally { label.classList.remove('busy'); }
+};
 $('#project-form').onsubmit = async (e) => {
   e.preventDefault(); const f = e.target.elements;
   const body = { name: f.name.value, instructions: f.instructions.value };
@@ -1127,7 +1170,11 @@ $('#project-form').onsubmit = async (e) => {
     const p = editingProject ? await api(`/api/projects/${editingProject.id}`, body, 'PUT') : await api('/api/projects', body);
     $('#project-dialog').close();
     if (editingProject) { toast('Project saved.'); await loadConversations(); renderEmptyTitle(); }
-    else { await loadProjects(); enterProject(p.id); toast(`Created “${p.name}”. New chats here follow its instructions.`); }
+    else {
+      let note = '';
+      if (pendingFiles.length) { try { await uploadProjectFiles(p.id, pendingFiles); } catch (err) { note = ` ${err.message}`; } }
+      await loadProjects(); enterProject(p.id); toast(`Created “${p.name}”.${note}`);
+    }
   } catch (err) { toast(err.message); }
 };
 $('#project-delete').onclick = async () => {
