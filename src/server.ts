@@ -8,6 +8,7 @@ import { loadCatalog, tierAllows } from './catalog.ts';
 import { buildRegistry, type Registry } from './providers/index.ts';
 import { createSession, endSession, getUser, login, setPlan, signup, userFromToken, type User, setInstructions, systemFor, changePassword, confirmDelete, deleteUser, createReset, useReset, createVerification, useVerification } from './auth.ts';
 import { listProjects, ownProject, saveProject, deleteProject, withProject, listProjectFiles, addProjectFiles, removeProjectFile, projectAttachments, withProjectFiles } from './projects.ts';
+import { quickTitle, smartTitle } from './titles.ts';
 import { listPrompts, savePrompt, deletePrompt } from './prompts.ts';
 import { mailer, type Mailer } from './mail.ts';
 import { adminStats, isAdmin } from './admin.ts';
@@ -143,6 +144,7 @@ export function createApp(opts: AppOptions = {}) {
   const catalog = opts.catalog ?? loadCatalog();
   const sendMail = opts.mail ?? mailer(env);
   const registry = opts.registry ?? buildRegistry(env, env.DEMO_MODE !== '0');
+  const titles: Promise<unknown>[] = []; // background title requests, awaited by tests
   const ctx: Ctx = { db, catalog, registry, system: SYSTEM, maxTokens: Number(env.MAX_OUTPUT_TOKENS ?? 8192),
     timeouts: { first: Number(env.PROVIDER_FIRST_TOKEN_MS ?? 90_000), idle: Number(env.PROVIDER_IDLE_MS ?? 60_000) } };
   const limit = limiter(Number(env.RATE_LIMIT_PER_MIN ?? 30));
@@ -462,6 +464,7 @@ export function createApp(opts: AppOptions = {}) {
       let convId = Number(b.conversationId) || 0;
       let messages: Msg[];
       let replaces: number | undefined;
+      let isNew = false;
       if (retry) {
         if (!convId) throw new HttpError(400, 'Nothing to retry.');
         ownConversation(u, convId);
@@ -485,7 +488,8 @@ export function createApp(opts: AppOptions = {}) {
         else {
           const pid = b.projectId ? ownProject(db, u.id, Number(b.projectId)).id : null;
           convId = Number(db.prepare('INSERT INTO conversations (user_id, title, created, updated, project_id) VALUES (?, ?, ?, ?, ?)')
-            .run(u.id, (text || files?.[0]?.name || 'Image').slice(0, 60), now, now, pid).lastInsertRowid);
+            .run(u.id, quickTitle(text, files?.[0]?.name ?? 'Image'), now, now, pid).lastInsertRowid);
+          isNew = true;
         }
         messages = [...history(convId), { role: 'user' as const, content: text, images, files }];
       }
@@ -520,9 +524,15 @@ export function createApp(opts: AppOptions = {}) {
               .run(convId, 'assistant', ev.text, ev.model, routeInfo?.type === 'route' ? routeInfo.reason : null, ev.input, ev.output, ev.credits, Date.now()).lastInsertRowid);
             db.prepare('UPDATE conversations SET updated = ? WHERE id = ?').run(Date.now(), convId);
             // Editing the opening message renames the chat to match.
-            if (editFrom && !history(convId, editFrom).length) db.prepare('UPDATE conversations SET title = ? WHERE id = ?').run((text || files?.[0]?.name || 'Image').slice(0, 60), convId);
+            if (editFrom && !history(convId, editFrom).length) db.prepare('UPDATE conversations SET title = ? WHERE id = ?').run(quickTitle(text, files?.[0]?.name ?? 'Image'), convId);
             db.exec('COMMIT');
             finished = true;
+            // A better title in the background; never over one the person has since changed.
+            if (isNew) {
+              const id = convId, quick = quickTitle(text, files?.[0]?.name ?? 'Image');
+              titles.push(smartTitle(db, registry, catalog, u.id, text || quick, ev.text)
+                .then((t) => { if (t) db.prepare('UPDATE conversations SET title = ? WHERE id = ? AND title = ?').run(t, id, quick); }).catch(() => {}));
+            }
             const { text: _t, ...rest } = ev;
             const v = variants(convId);
             send({ ...rest, userMessageId, assistantMessageId, variants: v.ids.length > 1 ? { ids: v.ids, index: v.index } : undefined });
@@ -598,7 +608,7 @@ export function createApp(opts: AppOptions = {}) {
       db.exec('BEGIN');
       try {
         const id = Number(db.prepare('INSERT INTO conversations (user_id, title, created, updated) VALUES (?, ?, ?, ?)')
-          .run(u.id, (c!.text || c!.files?.[0]?.name || 'Comparison').slice(0, 60), now, now).lastInsertRowid);
+          .run(u.id, quickTitle(c!.text, c!.files?.[0]?.name ?? 'Comparison'), now, now).lastInsertRowid);
         db.prepare('INSERT INTO messages (conversation_id, role, content, images, files, created) VALUES (?, ?, ?, ?, ?, ?)')
           .run(id, 'user', c!.text, c!.images ? JSON.stringify(c!.images) : null, c!.files ? JSON.stringify(c!.files) : null, now);
         db.prepare('INSERT INTO messages (conversation_id, role, content, model, route, input_tokens, output_tokens, credits, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
@@ -618,7 +628,7 @@ export function createApp(opts: AppOptions = {}) {
       const u = authed(req);
       const byModel = db.prepare(`SELECT model, COUNT(*) AS requests, SUM(input_tokens) AS input, SUM(output_tokens) AS output,
         SUM(cache_read_tokens) AS cached, SUM(cache_write_tokens) AS cacheWrites, SUM(credits) AS credits
-        FROM usage WHERE user_id = ? AND created >= ? GROUP BY model ORDER BY credits DESC`).all(u.id, u.period_start) as any[];
+        FROM usage WHERE user_id = ? AND created >= ? AND purpose = 'chat' GROUP BY model ORDER BY credits DESC`).all(u.id, u.period_start) as any[];
       // What caching saved versus paying full input price for every cached token (standard rates).
       const savedUsd = byModel.reduce((sum, r) => {
         const p = catalog.find((m) => m.id === r.model)?.price;
@@ -713,6 +723,8 @@ export function createApp(opts: AppOptions = {}) {
       json(res, status, { error: status === 500 ? 'Something went wrong.' : (e as Error).message });
     }
   });
+  /** Resolves once background work (chat titles) has finished. */
+  (server as typeof server & { settled: () => Promise<unknown> }).settled = () => Promise.allSettled(titles.splice(0));
   if (!opts.db) server.on('close', () => db.close());
   return server;
 }

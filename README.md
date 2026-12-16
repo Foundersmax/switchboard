@@ -24,6 +24,7 @@ It runs with no keys: providers without a key give clearly labelled demo replies
 - **Prompt caching.** Each turn reuses the earlier conversation (and attached documents) from the provider's cache where it can: on by default for Claude, automatic on OpenAI, Gemini and Grok. Cached tokens bill at the provider's cache rate, so long threads cost less, and users see the saving.
 - **Custom instructions.** Tell Switchboard once who you are and how you like answers; every model gets it, in chat and Compare.
 - **Projects.** Group related chats and give them shared instructions and files (PDFs, notes, code; up to 10) that every chat in the project follows and can read, on top of your own. Files ride at the start of each chat, so prompt caching keeps follow-ups cheap. Move any chat in or out from its menu; deleting a project keeps its chats.
+- **Smart titles.** New chats get a tidy title from your first message at once, then a short 3–6 word one written by the cheapest available model after the first answer. It costs you no credits, and it never replaces a name you've given the chat.
 - **Chat search.** Search every chat by title or by anything said in it; matches are highlighted with a snippet.
 - **Command menu.** ⌘K (Ctrl+K) opens one box for everything: jump to any chat by title or content, switch model, start a chat, open Compare, settings or billing, all from the keyboard.
 - **Saved prompts.** Keep the prompts you reuse; type `/` in the message box (or search ⌘K) to insert one. Add, edit and delete them in Settings.

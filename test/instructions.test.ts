@@ -5,12 +5,13 @@ import { openDb } from '../src/db.ts';
 import { registryFrom } from '../src/providers/index.ts';
 import { demoProvider } from '../src/providers/demo.ts';
 import type { Provider } from '../src/types.ts';
+import { TITLE_PROMPT } from '../src/titles.ts';
 
 test('custom instructions are saved and sent to every model as part of the system prompt', async () => {
   const systems: (string | undefined)[] = [];
   const spy = (id: string): Provider => {
     const demo = demoProvider(id);
-    return { id, stream(req) { systems.push(req.system); return demo.stream(req); } };
+    return { id, stream(req) { if (req.system !== TITLE_PROMPT) systems.push(req.system); return demo.stream(req); } };
   };
   const registry = registryFrom(['anthropic', 'google'].map(spy));
   const server = createApp({ db: openDb(':memory:'), registry, env: {} as any }).listen(0);

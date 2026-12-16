@@ -37,6 +37,8 @@ export function openDb(path: string): DB {
   const ucols = (db.prepare('PRAGMA table_info(usage)').all() as any[]).map((c) => c.name);
   if (!ucols.includes('cache_read_tokens')) db.exec('ALTER TABLE usage ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0');
   if (!ucols.includes('cache_write_tokens')) db.exec('ALTER TABLE usage ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0');
+  // What a request was for: 'chat' (billed to the user) or 'title' (ours, logged for cost).
+  if (!ucols.includes('purpose')) db.exec("ALTER TABLE usage ADD COLUMN purpose TEXT NOT NULL DEFAULT 'chat'");
   // Read-only share links: a snapshot of a chat up to one message.
   db.exec(`CREATE TABLE IF NOT EXISTS shares (
     token TEXT PRIMARY KEY, conversation_id INTEGER UNIQUE NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
