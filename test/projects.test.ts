@@ -5,10 +5,11 @@ import { openDb } from '../src/db.ts';
 import { registryFrom } from '../src/providers/index.ts';
 import { demoProvider } from '../src/providers/demo.ts';
 import type { Provider } from '../src/types.ts';
+import { TITLE_PROMPT } from '../src/titles.ts';
 
 test('projects group chats and add their instructions to every chat inside them', async () => {
   const systems: (string | undefined)[] = [];
-  const spy = (id: string): Provider => { const demo = demoProvider(id); return { id, stream(req) { systems.push(req.system); return demo.stream(req); } }; };
+  const spy = (id: string): Provider => { const demo = demoProvider(id); return { id, stream(req) { if (req.system !== TITLE_PROMPT) systems.push(req.system); return demo.stream(req); } }; };
   const server = createApp({ db: openDb(':memory:'), registry: registryFrom(['anthropic'].map(spy)), env: { TRUST_PROXY: '1' } as any }).listen(0);
   const base = `http://127.0.0.1:${(server.address() as any).port}`;
   let n = 0;
@@ -95,7 +96,7 @@ test('the chat list can be narrowed to one project', async () => {
 
 test('project files are read by every chat in the project, ahead of its first message', async () => {
   const seen: any[][] = [];
-  const spy = (id: string): Provider => { const demo = demoProvider(id); return { id, stream(req) { seen.push(req.messages); return demo.stream(req); } }; };
+  const spy = (id: string): Provider => { const demo = demoProvider(id); return { id, stream(req) { if (req.system !== TITLE_PROMPT) seen.push(req.messages); return demo.stream(req); } }; };
   const server = createApp({ db: openDb(':memory:'), registry: registryFrom(['anthropic'].map(spy)), env: { TRUST_PROXY: '1' } as any }).listen(0);
   const base = `http://127.0.0.1:${(server.address() as any).port}`;
   let n = 0;

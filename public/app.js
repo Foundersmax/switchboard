@@ -653,9 +653,10 @@ async function send(text, retry, edit, again) {
       : state.temporary ? { model: state.model, priority: state.priority, message: text, images, files, history: state.tempHistory.slice() }
       : { conversationId: state.conversationId, model: state.model, priority: state.priority, message: text, images, files, editFrom: edit ? Number(edit.dataset.id) : undefined, projectId: state.conversationId ? undefined : state.project ?? undefined };
     ai.payload = payload;
+    let created = false;
     const temporary = !!payload.history; // the browser holds a temporary chat; the server keeps nothing
     await stream(temporary ? '/api/chat/temporary' : '/api/chat', payload, (ev) => {
-      if (ev.type === 'conversation') { if (!state.conversationId) { state.conversationId = ev.id; loadConversations(); } }
+      if (ev.type === 'conversation') { if (!state.conversationId) { state.conversationId = ev.id; created = true; loadConversations(); } }
       else if (ev.type === 'route') setWho(ai, { label: ev.label, provider: ev.provider }, ev.reason !== 'your pick' ? ev.reason : '');
       else if (ev.type === 'failover') notice(ai, `${esc(ev.from)} is unavailable right now, so ${esc(ev.to)} picked this up.`);
       else if (ev.type === 'fit') notice(ai, fitNote(ev));
@@ -666,6 +667,8 @@ async function send(text, retry, edit, again) {
         if (ev.userMessageId && userNode) userNode.dataset.id = ev.userMessageId;
         if (ev.assistantMessageId) ai.dataset.id = ev.assistantMessageId;
         if (edit) loadConversations();
+        // A model writes a short title in the background; show it when it lands.
+        if (created) for (const ms of [1500, 4000]) setTimeout(loadConversations, ms);
         const total = ev.input + ev.cacheRead + ev.cacheWrite + ev.output;
         ai.querySelector('.cost').textContent = `${plural(ev.credits, 'credit')} · ${plural(total, 'token')}${ev.cacheRead ? ` · ${fmt(ev.cacheRead)} cached` : ''}`;
         state.me.credits = ev.balance; renderAccount();
