@@ -26,6 +26,7 @@ It runs with no keys: providers without a key give clearly labelled demo replies
 - **Chat search.** Search every chat by title or by anything said in it; matches are highlighted with a snippet.
 - **Command menu.** ⌘K (Ctrl+K) opens one box for everything: jump to any chat by title or content, switch model, start a chat, open Compare, settings or billing, all from the keyboard.
 - **Saved prompts.** Keep the prompts you reuse; type `/` in the message box (or search ⌘K) to insert one. Add, edit and delete them in Settings.
+- **Voice.** Dictate with the mic button (or ⌘K → Dictate) and have any answer read aloud. Both use the browser's own speech engines, so no audio passes through Switchboard; where a browser has neither, the buttons stay hidden.
 - **Light, dark or system.** Pick an appearance in Settings or from ⌘K. It is remembered on the device and applied before the page draws, so it never flashes.
 - **Readable code.** Code blocks show their language, copy in one click, and are highlighted in black and white (weight and shade, not colour) for JavaScript/TypeScript, Python, Go, Rust, C-family, Ruby, shell, SQL, CSS, YAML and HTML.
 - **Chat menu.** Rename, pin to the top, export as Markdown, or delete any chat from the sidebar.

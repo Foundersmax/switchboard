@@ -21,6 +21,7 @@ test('every response carries the security headers, and production adds HSTS', as
         assert.equal(r.headers.get('x-frame-options'), 'DENY', path);
         assert.equal(r.headers.get('x-content-type-options'), 'nosniff', path);
         assert.equal(r.headers.get('referrer-policy'), 'strict-origin-when-cross-origin', path);
+        assert.match(r.headers.get('permissions-policy') ?? '', /microphone=\(self\)/, path); // dictation; nobody else's frames
         assert.equal(!!r.headers.get('strict-transport-security'), NODE_ENV === 'production', path);
       }
     } finally { server.close(); }

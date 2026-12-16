@@ -354,7 +354,7 @@ async function loadConversations() {
 }
 
 function newChat() {
-  stopStreaming();
+  stopStreaming(); stopSpeaking(); stopDictation();
   state.conversationId = null; renderEmptyTitle();
   $('#messages').innerHTML = ''; $('#empty').hidden = false; orb();
   setView('chat'); loadConversations(); $('#input').focus();
@@ -362,7 +362,7 @@ function newChat() {
 }
 
 async function openConversation(id) {
-  stopStreaming();
+  stopStreaming(); stopSpeaking();
   const c = await api(`/api/conversations/${id}`);
   state.conversationId = id; setView('chat'); setProject(c.project_id ?? null);
   $('#messages').innerHTML = ''; $('#empty').hidden = true;
@@ -499,11 +499,12 @@ function editMessage(node) {
 function addAI() {
   const node = el(`<div class="msg ai"><div class="who"><span class="badge-dot"></span><b>Routing…</b><span class="why"></span><span class="cost"></span></div>
     <div class="notices"></div><div class="body">${THINKING}</div>
-    <div class="actions"><span class="variants" hidden><button data-v="-1" aria-label="Previous answer">‹</button><span class="vpos" aria-live="polite"></span><button data-v="1" aria-label="Next answer">›</button></span><button data-a="copy">Copy</button><button data-a="retry">Retry with… ▾</button><button data-a="branch" title="Start a new chat from this answer">Branch</button></div></div>`);
+    <div class="actions"><span class="variants" hidden><button data-v="-1" aria-label="Previous answer">‹</button><span class="vpos" aria-live="polite"></span><button data-v="1" aria-label="Next answer">›</button></span><button data-a="copy">Copy</button><button data-a="retry">Retry with… ▾</button><button data-a="branch" title="Start a new chat from this answer">Branch</button>${speech ? '<button data-a="speak" aria-pressed="false">Read aloud</button>' : ''}</div></div>`);
   node.querySelector('[data-a=copy]').onclick = () => { navigator.clipboard.writeText(node.raw || ''); toast('Copied'); };
   node.querySelector('[data-a=retry]').onclick = (e) => retryMenu(e.currentTarget, node);
   for (const b of node.querySelectorAll('[data-v]')) b.onclick = () => switchVariant(node, Number(b.dataset.v));
   node.querySelector('[data-a=branch]').onclick = () => branchFrom(node);
+  node.querySelector('[data-a=speak]')?.addEventListener('click', () => speak(node));
   $('#messages').append(node); orb();
   return node;
 }
@@ -811,7 +812,7 @@ input.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#composer').requestSubmit(); }
 });
 $('#composer').onsubmit = (e) => {
-  e.preventDefault();
+  e.preventDefault(); stopDictation();
   if (state.streaming) return stopStreaming();
   const text = input.value.trim();
   if (!text && !state.images.length && !state.docs.length) return;
@@ -990,6 +991,78 @@ $('#settings-form').onsubmit = async (e) => {
     state.me.instructions = r.instructions; toast(r.instructions ? 'Instructions saved' : 'Instructions cleared');
   } catch (err) { toast(err.message); }
 };
+
+// --- Voice -----------------------------------------------------------------------
+// Dictation and read-aloud use the browser's own speech engines; nothing goes through our server.
+// Where the browser has neither, the buttons don't appear.
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+const speech = 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
+let dictation = null;
+function startDictation() {
+  if (!Recognition || dictation) return;
+  const rec = new Recognition();
+  rec.lang = navigator.language || 'en-US'; rec.interimResults = true; rec.continuous = true;
+  const before = input.value.replace(/\s+$/, '');
+  const base = before ? `${before} ` : '';
+  rec.onresult = (e) => {
+    // Rebuilt from every result each time, so nothing is doubled however the browser reports changes.
+    const heard = Array.from(e.results, (r) => r[0].transcript).join('');
+    input.value = (base + heard.trimStart()).replace(/\s{2,}/g, ' ');
+    autosize(); previewRoute(); if (state.view === 'chat') localStorage.sbDraft = input.value;
+  };
+  rec.onerror = (e) => {
+    const msg = { 'not-allowed': 'Microphone access is blocked. Allow it in your browser to dictate.', 'service-not-allowed': 'Microphone access is blocked. Allow it in your browser to dictate.',
+      'no-speech': "Didn't catch anything. Try again a little closer to the mic.", 'audio-capture': 'No microphone found.', network: 'Dictation needs an internet connection.' }[e.error];
+    if (msg) toast(msg);
+  };
+  rec.onend = () => { if (dictation === rec) { dictation = null; renderMic(); } };
+  try { rec.start(); } catch { return; }
+  dictation = rec; renderMic(); input.focus();
+}
+function stopDictation() { const rec = dictation; dictation = null; rec?.stop(); renderMic(); }
+function renderMic() {
+  const b = $('#mic'); if (!b) return;
+  b.classList.toggle('on', !!dictation); b.setAttribute('aria-pressed', String(!!dictation));
+  b.setAttribute('aria-label', dictation ? 'Stop dictating' : 'Dictate'); b.title = dictation ? 'Stop dictating' : 'Dictate';
+}
+if (Recognition) {
+  $('#mic').hidden = false;
+  $('#mic').onclick = () => (dictation ? stopDictation() : startDictation());
+  input.addEventListener('keydown', (e) => { if (e.key === 'Escape' && dictation) { e.stopPropagation(); stopDictation(); } });
+}
+
+// Read aloud: the answer's prose, with code blocks summarized rather than spelled out.
+let speaking = null;
+function spokenText(node) {
+  const body = node.querySelector('.body').cloneNode(true);
+  for (const pre of body.querySelectorAll('pre')) pre.replaceWith(' (code block) ');
+  for (const t of body.querySelectorAll('table')) t.replaceWith(' (table) ');
+  return body.textContent.replace(/\s+/g, ' ').trim();
+}
+function setSpeakButton(node, on) {
+  const b = node?.querySelector('[data-a=speak]'); if (!b) return;
+  b.textContent = on ? 'Stop reading' : 'Read aloud'; b.setAttribute('aria-pressed', String(on)); node.classList.toggle('speaking', on);
+}
+function stopSpeaking() {
+  if (!speech) return;
+  const node = speaking; speaking = null; speechSynthesis.cancel(); setSpeakButton(node, false);
+}
+function speak(node) {
+  if (speaking === node) return stopSpeaking();
+  stopSpeaking();
+  const text = spokenText(node); if (!text) return;
+  // Long answers are read sentence group by sentence group; some engines cut off a single long utterance.
+  const parts = text.match(/[^.!?]+[.!?]*\s*/g)?.reduce((acc, s) => { if (acc.length && (acc.at(-1) + s).length < 220) acc[acc.length - 1] += s; else acc.push(s); return acc; }, []) ?? [text];
+  speaking = node; setSpeakButton(node, true);
+  parts.forEach((part, i) => {
+    const u = new SpeechSynthesisUtterance(part);
+    u.lang = document.documentElement.lang || navigator.language;
+    if (i === parts.length - 1) u.onend = () => { if (speaking === node) { speaking = null; setSpeakButton(node, false); } };
+    u.onerror = (e) => { if (e.error !== 'interrupted' && e.error !== 'canceled' && speaking === node) { speaking = null; setSpeakButton(node, false); toast("Your browser couldn't read this aloud."); } };
+    speechSynthesis.speak(u);
+  });
+}
+addEventListener('pagehide', () => { if (speech) speechSynthesis.cancel(); });
 
 // --- Projects --------------------------------------------------------------------
 // A project groups chats; its instructions go to every chat inside it.
@@ -1196,6 +1269,7 @@ const ICON = {
   credit: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>',
   share: '<path d="M12 3v13M7 8l5-5 5 5"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/>',
   out: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
   prompt: '<path d="M4 17l6-6-6-6M12 19h8"/>',
   theme: '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor"/>',
@@ -1218,6 +1292,7 @@ function palScore(text, q) {
 function palCommands() {
   const cmds = [
     { group: 'Actions', icon: 'new', label: 'New chat', hint: '⌘J', run: newChat },
+    ...(Recognition ? [{ group: 'Actions', icon: 'mic', label: 'Dictate a message', run: () => setTimeout(startDictation, 50) }] : []),
     { group: 'Actions', icon: 'folder', label: 'New project', run: () => openProjectDialog() },
     { group: 'Actions', icon: 'compare', label: 'Compare models', run: () => $('#open-compare').click() },
     { group: 'Actions', icon: 'model', label: 'Choose a model…', run: openPicker },
