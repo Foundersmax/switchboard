@@ -65,7 +65,7 @@ test('projects group chats and add their instructions to every chat inside them'
     assert.equal((await (await me('/api/projects')).json()).projects.length, 1);
 
     const exported = await (await me('/api/me/export')).json();
-    assert.deepEqual(exported.projects, [{ name: 'Lisbon trip', instructions: 'Budget is 600 euros.' }]);
+    assert.deepEqual(exported.projects, [{ name: 'Lisbon trip', instructions: 'Budget is 600 euros.', files: [] }]);
     assert.equal(exported.conversations.find((c: any) => c.id === inside).project, 'Lisbon trip');
 
     // Deleting a project keeps its chats.
@@ -90,5 +90,59 @@ test('the chat list can be narrowed to one project', async () => {
     await (await call('/api/chat', { model: 'claude-haiku-5-5', message: 'Something else' })).text();
     assert.deepEqual((await (await call(`/api/conversations?project=${p.id}`)).json()).map((c: any) => c.title), ['Outline chapter 1']);
     assert.equal((await (await call('/api/conversations')).json()).length, 2);
+  } finally { server.close(); }
+});
+
+test('project files are read by every chat in the project, ahead of its first message', async () => {
+  const seen: any[][] = [];
+  const spy = (id: string): Provider => { const demo = demoProvider(id); return { id, stream(req) { seen.push(req.messages); return demo.stream(req); } }; };
+  const server = createApp({ db: openDb(':memory:'), registry: registryFrom(['anthropic'].map(spy)), env: { TRUST_PROXY: '1' } as any }).listen(0);
+  const base = `http://127.0.0.1:${(server.address() as any).port}`;
+  let n = 0;
+  const client = () => {
+    let cookie = ''; const ip = `10.6.0.${++n}`;
+    return async (path: string, body?: unknown, method = body ? 'POST' : 'GET') => {
+      const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json', cookie, 'x-forwarded-for': ip }, body: body && JSON.stringify(body) });
+      cookie = r.headers.get('set-cookie')?.split(';')[0] ?? cookie; return r;
+    };
+  };
+  const events = async (r: Response) => (await r.text()).split('\n\n').filter(Boolean).map((l) => JSON.parse(l.slice(6)));
+  const doc = (name: string, text: string) => ({ name, mediaType: 'text/markdown', text });
+  try {
+    const me = client(), other = client();
+    await me('/api/auth/signup', { email: 'pf@example.com', password: 'password123' });
+    await other('/api/auth/signup', { email: 'pf2@example.com', password: 'password123' });
+    const p = await (await me('/api/projects', { name: 'Handbook' })).json();
+
+    const added = await (await me(`/api/projects/${p.id}/files`, { files: [doc('style.md', 'Use sentence case.'), doc('glossary.md', 'SB = Switchboard')] })).json();
+    assert.deepEqual(added.files.map((f: any) => [f.name, f.chars]), [['style.md', 18], ['glossary.md', 16]]);
+    assert.equal((await (await me('/api/projects')).json()).projects[0].files, 2);
+
+    // A chat in the project gets them first, before anything attached to the message itself.
+    const chat = (await events(await me('/api/chat', { model: 'claude-haiku-5-5', message: 'Title for the intro?', projectId: p.id, files: [doc('draft.md', 'Intro draft')] })))[0].id;
+    assert.deepEqual(seen.at(-1)![0].files.map((f: any) => f.name), ['style.md', 'glossary.md', 'draft.md']);
+    // Later turns carry them on the first message again (a stable prefix for caching), never on the new one.
+    await events(await me('/api/chat', { conversationId: chat, model: 'claude-haiku-5-5', message: 'Shorter' }));
+    assert.deepEqual(seen.at(-1)![0].files.map((f: any) => f.name), ['style.md', 'glossary.md', 'draft.md']);
+    assert.equal(seen.at(-1)!.at(-1).files, undefined);
+    // They are not copied into the chat itself.
+    const stored = await (await me(`/api/conversations/${chat}`)).json();
+    assert.deepEqual(stored.messages[0].files.map((f: any) => f.name), ['draft.md']);
+    // Chats outside the project don't see them.
+    await events(await me('/api/chat', { model: 'claude-haiku-5-5', message: 'Unrelated' }));
+    assert.equal(seen.at(-1)![0].files, undefined);
+
+    // Limits, ownership, removal.
+    const many = Array.from({ length: 4 }, (_, i) => doc(`n${i}.md`, 'x'));
+    await me(`/api/projects/${p.id}/files`, { files: many }); await me(`/api/projects/${p.id}/files`, { files: many });
+    const over = await me(`/api/projects/${p.id}/files`, { files: [doc('one-too-many.md', 'x')] });
+    assert.equal(over.status, 400); assert.match((await over.json()).error, /up to 10 files/);
+    assert.equal((await other(`/api/projects/${p.id}/files`)).status, 400);
+    assert.equal((await other(`/api/projects/${p.id}/files`, { files: [doc('x.md', 'x')] })).status, 400);
+    const left = await (await me(`/api/projects/${p.id}/files/${added.files[0].id}`, undefined, 'DELETE')).json();
+    assert.equal(left.files.length, 9); assert.ok(!left.files.some((f: any) => f.name === 'style.md'));
+
+    const exported = await (await me('/api/me/export')).json();
+    assert.equal(exported.projects[0].files.length, 9); assert.equal(exported.projects[0].files[0].text, 'SB = Switchboard');
   } finally { server.close(); }
 });
