@@ -478,3 +478,12 @@ td.n, th.n { text-align: right; }
 .move-list button[aria-current="true"] { color: var(--text); font-weight: 550; }
 .move-list button[aria-current="true"]::after { content: "✓"; margin-left: auto; color: var(--signal); }
 .move-list .ico { width: 15px; height: 15px; color: var(--muted); }
+
+/* Voice: dictation button in the message box, and the answer being read aloud */
+.mic { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); flex: none; }
+.mic:hover { color: var(--text); background: var(--hover); }
+.mic.on { color: var(--signal); background: color-mix(in srgb, var(--signal) 14%, transparent); animation: mic-pulse 1.6s ease-out infinite; }
+@keyframes mic-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--signal) 45%, transparent); } 100% { box-shadow: 0 0 0 10px transparent; } }
+.msg.ai.speaking .actions { opacity: 1; }
+.msg.ai.speaking [data-a=speak] { color: var(--signal); }
+@media (prefers-reduced-motion: reduce) { .mic.on { animation: none; } }
