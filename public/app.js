@@ -290,7 +290,8 @@ function chatMenu(row, c) {
   const item = (label, fn, danger) => { const b = el(`<button class="${danger ? 'danger' : ''}"></button>`); b.textContent = label; b.onclick = (e) => { e.stopPropagation(); pop.remove(); fn(); }; pop.append(b); };
   item('Rename', () => renameChat(row, c));
   item('Move to project…', () => openMove(c));
-  item(c.pinned ? 'Unpin' : 'Pin to top', async () => { await api(`/api/conversations/${c.id}`, { pinned: !c.pinned }, 'PATCH'); loadConversations(); });
+  if (!c.archived) item(c.pinned ? 'Unpin' : 'Pin to top', async () => { await api(`/api/conversations/${c.id}`, { pinned: !c.pinned }, 'PATCH'); loadConversations(); });
+  item(c.archived ? 'Unarchive' : 'Archive', () => archiveChat(c, !c.archived));
   item('Export as Markdown', () => { const a = Object.assign(document.createElement('a'), { href: `/api/conversations/${c.id}/markdown`, download: '' }); a.click(); });
   item('Delete', async () => {
     if (!confirm(`Delete "${c.title}"? This can't be undone.`)) return;
@@ -300,6 +301,20 @@ function chatMenu(row, c) {
   }, true);
   row.append(pop);
   menuKeys(pop, row.querySelector('.more'));
+}
+
+async function archiveChat(c, archived) {
+  try { await api(`/api/conversations/${c.id}`, { archived }, 'PATCH'); } catch (e) { return toast(e.message); }
+  if (state.conversationId === c.id) state.openArchived = archived;
+  if (archived && state.conversationId === c.id && !state.showArchived) newChat();
+  toast(archived ? `Archived “${c.title}”. It's under Archived at the bottom of the list.` : `“${c.title}” is back in your chats.`);
+  loadConversations();
+}
+
+function showArchived(on) {
+  state.showArchived = on; $('#search').value = '';
+  if (on && state.project) setProject(null);
+  loadConversations();
 }
 
 function renameChat(row, c) {
@@ -332,8 +347,12 @@ function highlight(text, q) {
 async function loadConversations() {
   syncShareButton();
   const q = $('#search').value.trim();
-  const [all] = await Promise.all([api('/api/conversations' + (q ? `?q=${encodeURIComponent(q)}` : state.project ? `?project=${state.project}` : '')), loadProjects()]);
+  const archiveView = state.showArchived && !q;
+  const [all, archived] = await Promise.all([
+    api('/api/conversations' + (q ? `?q=${encodeURIComponent(q)}` : archiveView ? '?archived=1' : state.project ? `?project=${state.project}` : '')),
+    q || archiveView || state.project ? null : api('/api/conversations?archived=1'), loadProjects()]);
   if (q !== $('#search').value.trim()) return; // a newer search is on its way
+  if (archiveView) return renderArchived(all);
   const project = currentProject();
   // In a project: just its chats. Otherwise: projects, then chats outside them (pinned ones always show).
   const list = q ? all : project ? all.filter((c) => c.projectId === project.id) : all.filter((c) => !c.projectId || c.pinned);
@@ -346,7 +365,27 @@ async function loadConversations() {
   for (const c of list) {
     if (!q && pinned.length && c === list.find((x) => !x.pinned)) nav.append(el('<div class="label">Recent</div>'));
     else if (!q && !pinned.length && c === list[0]) nav.append(el(`<div class="label">${project ? 'Chats' : 'Recent'}</div>`));
-    const row = el(`<div class="conv ${c.id === state.conversationId ? 'on' : ''}"><button class="conv-text"${c.id === state.conversationId ? ' aria-current="page"' : ''}><span>${c.pinned && q ? '📌 ' : ''}${highlight(c.title, q)}</span>${c.snippet ? `<small>${highlight(c.snippet, q)}</small>` : ''}</button><button class="more" title="More" aria-label="Options for ${esc(c.title)}" aria-haspopup="menu">⋯</button></div>`);
+    const row = el(`<div class="conv ${c.id === state.conversationId ? 'on' : ''}"><button class="conv-text"${c.id === state.conversationId ? ' aria-current="page"' : ''}><span>${c.pinned && q ? '📌 ' : ''}${highlight(c.title, q)}${c.archived ? ' <em class="tag">Archived</em>' : ''}</span>${c.snippet ? `<small>${highlight(c.snippet, q)}</small>` : ''}</button><button class="more" title="More" aria-label="Options for ${esc(c.title)}" aria-haspopup="menu">⋯</button></div>`);
+    row.onclick = () => openConversation(c.id);
+    row.querySelector('.more').onclick = (e) => { e.stopPropagation(); chatMenu(row, c); };
+    nav.append(row);
+  }
+  if (archived?.length) {
+    const link = el(`<button class="archived-link"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICON.archive}</svg>Archived<span class="count">${fmt(archived.length)}</span></button>`);
+    link.onclick = () => showArchived(true); nav.append(link);
+  }
+}
+
+// The archive: chats taken out of the list, newest archived first.
+function renderArchived(list) {
+  state.conversations = list;
+  const nav = $('#conversations'); nav.innerHTML = '';
+  const back = el('<button class="proj-back"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="width:14px;height:14px"><path d="M15 18l-6-6 6-6"/></svg>All chats</button>');
+  back.onclick = () => showArchived(false); nav.append(back);
+  nav.append(el('<div class="proj-head"><b>Archived</b></div>'));
+  if (!list.length) nav.append(el('<p class="side-empty">Nothing archived. Archive a chat from its ⋯ menu to tidy it away without deleting it.</p>'));
+  for (const c of list) {
+    const row = el(`<div class="conv ${c.id === state.conversationId ? 'on' : ''}"><button class="conv-text"${c.id === state.conversationId ? ' aria-current="page"' : ''}><span>${esc(c.title)}</span></button><button class="more" title="More" aria-label="Options for ${esc(c.title)}" aria-haspopup="menu">⋯</button></div>`);
     row.onclick = () => openConversation(c.id);
     row.querySelector('.more').onclick = (e) => { e.stopPropagation(); chatMenu(row, c); };
     nav.append(row);
@@ -356,7 +395,7 @@ async function loadConversations() {
 function newChat() {
   if (!leaveTemporary()) return;
   stopStreaming(); stopSpeaking(); stopDictation();
-  state.conversationId = null; renderEmptyTitle();
+  state.conversationId = null; state.showArchived = false; renderEmptyTitle();
   $('#messages').innerHTML = ''; $('#empty').hidden = false; orb();
   setView('chat'); loadConversations(); $('#input').focus();
   $('#app').classList.remove('nav-open');
@@ -366,7 +405,7 @@ async function openConversation(id) {
   if (!leaveTemporary()) return;
   stopStreaming(); stopSpeaking();
   const c = await api(`/api/conversations/${id}`);
-  state.conversationId = id; setView('chat'); setProject(c.project_id ?? null);
+  state.conversationId = id; state.openArchived = !!c.archived; setView('chat'); setProject(c.project_id ?? null);
   $('#messages').innerHTML = ''; $('#empty').hidden = true;
   for (const m of c.messages) {
     if (m.role === 'user') addUser(m.content, m.images ? [`${m.images} image${m.images > 1 ? 's' : ''}`] : [], m.id, m.files);
@@ -667,6 +706,8 @@ async function send(text, retry, edit, again) {
         if (ev.userMessageId && userNode) userNode.dataset.id = ev.userMessageId;
         if (ev.assistantMessageId) ai.dataset.id = ev.assistantMessageId;
         if (edit) loadConversations();
+        // Carrying on in an archived chat brings it back to the list.
+        if (state.openArchived && !temporary) { state.openArchived = false; state.showArchived = false; loadConversations(); toast('This chat is back in your list.'); }
         // A model writes a short title in the background; show it when it lands.
         if (created) for (const ms of [1500, 4000]) setTimeout(loadConversations, ms);
         const total = ev.input + ev.cacheRead + ev.cacheWrite + ev.output;
@@ -1132,7 +1173,7 @@ function renderEmptyTitle() {
   sub.textContent = p.instructions ? `New chats here follow this project's instructions: “${p.instructions.replace(/\s+/g, ' ').slice(0, 120)}${p.instructions.length > 120 ? '…' : ''}”${files}`
     : files ? files.trim() : 'Chats you start here stay together. Add instructions or files to shape every answer in this project.';
 }
-function enterProject(id) { setProject(id); newChat(); }
+function enterProject(id) { state.showArchived = false; setProject(id); newChat(); }
 function leaveProject() { setProject(null); newChat(); }
 
 function renderProjectsNav(nav, project, list) {
@@ -1360,6 +1401,7 @@ const ICON = {
   out: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
   ghost: '<path d="M12 3a7 7 0 0 0-7 7v10l2.3-1.7L9.7 20 12 18.3 14.3 20l2.4-1.7L19 20V10a7 7 0 0 0-7-7Z"/>',
+  archive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9"/><path d="M10 13h4"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
   prompt: '<path d="M4 17l6-6-6-6M12 19h8"/>',
   theme: '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor"/>',
@@ -1390,6 +1432,7 @@ function palCommands() {
   ];
   if (state.view === 'chat' && state.conversationId) cmds.push({ group: 'Actions', icon: 'share', label: 'Share this chat', run: openShare });
   cmds.push(
+    { group: 'Actions', icon: 'archive', label: 'Archived chats', run: () => { showArchived(true); $('#app').classList.add('nav-open'); } },
     { group: 'Actions', icon: 'gear', label: 'Settings', run: () => $('#open-settings').click() },
     { group: 'Actions', icon: 'credit', label: 'Usage & plans', run: openUsage },
     { group: 'Actions', icon: 'out', label: 'Sign out', run: () => $('#logout').click() },

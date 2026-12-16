@@ -181,6 +181,8 @@ export function createApp(opts: AppOptions = {}) {
     compares.set(id, c);
   };
 
+  /** A conversation row as the client sees it. */
+  const convRow = ({ project_id, ...c }: any) => ({ ...c, pinned: !!c.pinned, archived: !!c.archived, projectId: project_id ?? null });
   const lastMessageId = (conversationId: number) =>
     (db.prepare('SELECT MAX(id) AS id FROM messages WHERE conversation_id = ? AND hidden = 0').get(conversationId) as any).id as number | null;
   // Answers to the latest turn: every assistant message after the last user message. One is shown;
@@ -259,8 +261,8 @@ export function createApp(opts: AppOptions = {}) {
     'GET /api/me/export': (req, res) => {
       const u = authed(req);
       const account = db.prepare('SELECT email, plan, credits, period_start, instructions, created FROM users WHERE id = ?').get(u.id) as any;
-      const conversations = (db.prepare('SELECT id, title, created, updated, (SELECT name FROM projects WHERE id = project_id) AS project FROM conversations WHERE user_id = ? ORDER BY id').all(u.id) as any[]).map((c) => ({
-        ...c,
+      const conversations = (db.prepare('SELECT id, title, created, updated, archived > 0 AS archived, (SELECT name FROM projects WHERE id = project_id) AS project FROM conversations WHERE user_id = ? ORDER BY id').all(u.id) as any[]).map((c) => ({
+        ...c, archived: !!c.archived,
         shared: !!db.prepare('SELECT 1 FROM shares WHERE conversation_id = ?').get(c.id),
         messages: (db.prepare('SELECT role, content, images, files, model, route, input_tokens, output_tokens, credits, created, hidden FROM messages WHERE conversation_id = ? ORDER BY id').all(c.id) as any[])
           .map(({ hidden, ...m }) => ({ ...m, images: m.images ? JSON.parse(m.images) : [], files: m.files ? JSON.parse(m.files) : [], ...(hidden ? { alternative: true } : {}) })),
@@ -341,17 +343,19 @@ export function createApp(opts: AppOptions = {}) {
       const u = authed(req);
       const q = (new URL(req.url ?? '/', 'http://x').searchParams.get('q') ?? '').trim().slice(0, 200);
       const project = Number(new URL(req.url ?? '/', 'http://x').searchParams.get('project')) || 0;
-      if (!q) return json(res, 200, (db.prepare(`SELECT id, title, updated, pinned, project_id FROM conversations WHERE user_id = ?1
-          AND (?2 = 0 OR project_id = ?2) ORDER BY pinned DESC, updated DESC LIMIT 200`).all(u.id, project) as any[]).map(({ project_id, ...c }) => ({ ...c, pinned: !!c.pinned, projectId: project_id ?? null })));
+      // Archived chats are left out of the list (?archived=1 lists only them) but still turn up in search.
+      const archived = new URL(req.url ?? '/', 'http://x').searchParams.get('archived') === '1' ? 1 : 0;
+      if (!q) return json(res, 200, (db.prepare(`SELECT id, title, updated, pinned, project_id, archived FROM conversations WHERE user_id = ?1
+          AND (?2 = 0 OR project_id = ?2) AND (archived > 0) = ?3 ORDER BY ${archived ? 'archived' : 'pinned DESC, updated'} DESC LIMIT 200`).all(u.id, project, archived) as any[]).map(convRow));
       // Title or any message, newest first; a snippet shows where the match is when the title doesn't.
       const like = `%${q.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
-      const rows = db.prepare(`SELECT c.id, c.title, c.updated, c.pinned, c.project_id,
+      const rows = db.prepare(`SELECT c.id, c.title, c.updated, c.pinned, c.project_id, c.archived,
           (SELECT content FROM messages m WHERE m.conversation_id = c.id AND m.hidden = 0 AND m.content LIKE ?1 ESCAPE '\\' ORDER BY m.id LIMIT 1) AS hit
         FROM conversations c WHERE c.user_id = ?2 AND (c.title LIKE ?1 ESCAPE '\\' OR EXISTS
           (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.hidden = 0 AND m.content LIKE ?1 ESCAPE '\\'))
         ORDER BY c.updated DESC LIMIT 50`).all(like, u.id) as any[];
       const inTitle = (t: string) => t.toLowerCase().includes(q.toLowerCase());
-      json(res, 200, rows.map(({ hit, project_id, ...c }) => ({ ...c, pinned: !!c.pinned, projectId: project_id ?? null, snippet: hit && !inTitle(c.title) ? snippet(hit, q) : undefined })));
+      json(res, 200, rows.map(({ hit, ...c }) => ({ ...convRow(c), snippet: hit && !inTitle(c.title) ? snippet(hit, q) : undefined })));
     },
     'GET /api/conversations/:id': (req, res, [id]) => {
       const u = authed(req); const c = ownConversation(u, Number(id));
@@ -400,12 +404,13 @@ export function createApp(opts: AppOptions = {}) {
         db.prepare('UPDATE conversations SET title = ? WHERE id = ?').run(title, c.id);
       }
       if (b.pinned !== undefined) db.prepare('UPDATE conversations SET pinned = ? WHERE id = ?').run(b.pinned ? 1 : 0, c.id);
+      // Archiving takes a chat out of the sidebar, unpinned; nothing in it is lost.
+      if (b.archived !== undefined) db.prepare(b.archived ? 'UPDATE conversations SET archived = ?, pinned = 0 WHERE id = ?' : 'UPDATE conversations SET archived = ? WHERE id = ?').run(b.archived ? Date.now() : 0, c.id);
       if (b.projectId !== undefined) {
         const pid = b.projectId === null ? null : ownProject(db, u.id, Number(b.projectId)).id;
         db.prepare('UPDATE conversations SET project_id = ? WHERE id = ?').run(pid, c.id);
       }
-      const { project_id, ...row } = db.prepare('SELECT id, title, updated, pinned, project_id FROM conversations WHERE id = ?').get(c.id) as any;
-      json(res, 200, { ...row, pinned: !!row.pinned, projectId: project_id ?? null });
+      json(res, 200, convRow(db.prepare('SELECT id, title, updated, pinned, project_id, archived FROM conversations WHERE id = ?').get(c.id)));
     },
     // The chat as a Markdown file: title, then each turn under who said it.
     'GET /api/conversations/:id/markdown': (req, res, [id]) => {
@@ -522,7 +527,7 @@ export function createApp(opts: AppOptions = {}) {
             }
             const assistantMessageId = Number(db.prepare('INSERT INTO messages (conversation_id, role, content, model, route, input_tokens, output_tokens, credits, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
               .run(convId, 'assistant', ev.text, ev.model, routeInfo?.type === 'route' ? routeInfo.reason : null, ev.input, ev.output, ev.credits, Date.now()).lastInsertRowid);
-            db.prepare('UPDATE conversations SET updated = ? WHERE id = ?').run(Date.now(), convId);
+            db.prepare('UPDATE conversations SET updated = ?, archived = 0 WHERE id = ?').run(Date.now(), convId); // carrying on brings an archived chat back
             // Editing the opening message renames the chat to match.
             if (editFrom && !history(convId, editFrom).length) db.prepare('UPDATE conversations SET title = ? WHERE id = ?').run(quickTitle(text, files?.[0]?.name ?? 'Image'), convId);
             db.exec('COMMIT');
