@@ -7,6 +7,7 @@ import { openDb, type DB } from './db.ts';
 import { loadCatalog, tierAllows } from './catalog.ts';
 import { buildRegistry, type Registry } from './providers/index.ts';
 import { createSession, endSession, getUser, login, setPlan, signup, userFromToken, type User, setInstructions, systemFor, changePassword, confirmDelete, deleteUser, createReset, useReset, createVerification, useVerification } from './auth.ts';
+import { listPrompts, savePrompt, deletePrompt } from './prompts.ts';
 import { mailer, type Mailer } from './mail.ts';
 import { adminStats, isAdmin } from './admin.ts';
 import { checkConfig } from './config.ts';
@@ -261,7 +262,8 @@ export function createApp(opts: AppOptions = {}) {
           .map(({ hidden, ...m }) => ({ ...m, images: m.images ? JSON.parse(m.images) : [], files: m.files ? JSON.parse(m.files) : [], ...(hidden ? { alternative: true } : {}) })),
       }));
       const usage = db.prepare('SELECT model, provider, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, credits, created FROM usage WHERE user_id = ? ORDER BY id').all(u.id);
-      json(res, 200, { exported: new Date().toISOString(), account, conversations, usage },
+      const prompts = listPrompts(db, u.id).map(({ title, body }) => ({ title, body }));
+      json(res, 200, { exported: new Date().toISOString(), account, conversations, prompts, usage },
         { 'content-disposition': `attachment; filename="switchboard-export-${new Date().toISOString().slice(0, 10)}.json"`, 'cache-control': 'no-store' });
     },
     'DELETE /api/me': async (req, res) => {
@@ -278,6 +280,18 @@ export function createApp(opts: AppOptions = {}) {
     'PUT /api/me/instructions': async (req, res) => {
       const u = authed(req); const b = await parse(req);
       json(res, 200, { instructions: setInstructions(db, u.id, String(b.instructions ?? '')) });
+    },
+    'GET /api/prompts': (req, res) => json(res, 200, { prompts: listPrompts(db, authed(req).id) }),
+    'POST /api/prompts': async (req, res) => {
+      const u = authed(req); const b = await parse(req);
+      json(res, 201, savePrompt(db, u.id, { title: b.title, body: b.body }));
+    },
+    'PUT /api/prompts/:id': async (req, res, [id]) => {
+      const u = authed(req); const b = await parse(req);
+      json(res, 200, savePrompt(db, u.id, { id: Number(id), title: b.title, body: b.body }));
+    },
+    'DELETE /api/prompts/:id': (req, res, [id]) => {
+      deletePrompt(db, authed(req).id, Number(id)); json(res, 200, { ok: true });
     },
 
     'GET /api/models': (req, res) => {

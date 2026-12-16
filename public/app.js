@@ -800,8 +800,9 @@ $('#new-chat').onclick = newChat;
 
 const input = $('#input');
 function autosize() { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, 220)}px`; }
-input.addEventListener('input', () => { autosize(); previewRoute(); if (state.view === 'chat') localStorage.sbDraft = input.value; });
+input.addEventListener('input', () => { autosize(); previewRoute(); renderSlash(); if (state.view === 'chat') localStorage.sbDraft = input.value; });
 input.addEventListener('keydown', (e) => {
+  if (slashKey(e)) return;
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#composer').requestSubmit(); }
 });
 $('#composer').onsubmit = (e) => {
@@ -961,7 +962,7 @@ $('.theme-pick').addEventListener('keydown', (e) => { // arrow keys move through
   e.preventDefault(); const next = all[(i + step + all.length) % all.length]; next.focus(); chooseTheme(next.dataset.themeChoice);
 });
 $('#open-settings').onclick = () => {
-  renderThemePick();
+  renderThemePick(); renderPromptList(); resetPromptForm();
   $('#instructions').value = state.me.instructions ?? ''; countInstructions();
   $('#settings').showModal(); $('#instructions').focus();
 };
@@ -985,6 +986,97 @@ $('#settings-form').onsubmit = async (e) => {
   } catch (err) { toast(err.message); }
 };
 
+// --- Saved prompts ---------------------------------------------------------------
+// Typed "/" at the start of the message box lists them; Enter or Tab inserts one.
+async function loadPrompts() {
+  try { state.prompts = (await api('/api/prompts')).prompts; } catch { state.prompts ??= []; }
+}
+function insertPrompt(p, replace = false) {
+  const cur = input.value.trimEnd();
+  input.value = replace || !cur ? p.body : `${cur}\n\n${p.body}`;
+  closeSlash(); autosize(); previewRoute(); if (state.view === 'chat') localStorage.sbDraft = input.value;
+  input.focus(); input.setSelectionRange(input.value.length, input.value.length);
+}
+const slash = { items: [], active: 0 };
+function closeSlash() { $('#slash').hidden = true; input.removeAttribute('aria-activedescendant'); }
+function renderSlash() {
+  const m = /^\/([^\n]{0,60})$/.exec(input.value);
+  if (!m || !state.prompts) return closeSlash();
+  const q = m[1].trim().toLowerCase();
+  const hits = [];
+  for (const p of state.prompts) { const s = palScore(p.title, q); if (s) hits.push({ ...s, p }); }
+  hits.sort((a, b) => b.score - a.score);
+  slash.items = [...hits.slice(0, 7).map((h) => ({ html: h.html, hint: h.p.body, run: () => insertPrompt(h.p, true) })),
+    { html: state.prompts.length ? 'Manage prompts…' : 'Save your first prompt…', icon: 'gear', run: managePrompts }];
+  slash.active = Math.min(slash.active, slash.items.length - 1);
+  const box = $('#slash'); box.innerHTML = '';
+  slash.items.forEach((it, i) => {
+    const row = el(`<div class="pal-item" role="option" id="slash-${i}" aria-selected="${i === slash.active}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICON[it.icon ?? 'prompt']}</svg><span class="pal-text">${it.html}${it.hint ? `<small>${esc(it.hint.replace(/\s+/g, ' ').slice(0, 90))}</small>` : ''}</span></div>`);
+    row.onpointerdown = (e) => e.preventDefault(); // keep focus in the message box
+    row.onclick = () => it.run();
+    row.onpointermove = () => { if (slash.active !== i) { slash.active = i; renderSlash(); } };
+    box.append(row);
+  });
+  box.hidden = false; input.setAttribute('aria-activedescendant', `slash-${slash.active}`);
+}
+function slashKey(e) {
+  if ($('#slash').hidden) return false;
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (step) { slash.active = (slash.active + step + slash.items.length) % slash.items.length; renderSlash(); $(`#slash-${slash.active}`)?.scrollIntoView({ block: 'nearest' }); }
+  else if ((e.key === 'Enter' && !e.shiftKey && !e.isComposing) || e.key === 'Tab') slash.items[slash.active]?.run();
+  else if (e.key === 'Escape') { e.stopPropagation(); closeSlash(); }
+  else return false;
+  e.preventDefault(); return true;
+}
+input.addEventListener('blur', () => setTimeout(closeSlash, 0));
+input.addEventListener('focus', renderSlash);
+function managePrompts() {
+  closeSlash(); const typed = /^\/(.*)$/.exec(input.value)?.[1].trim();
+  if (typed !== undefined) { input.value = ''; autosize(); localStorage.removeItem('sbDraft'); }
+  $('#open-settings').click();
+  const title = $('#prompt-form [name=title]');
+  if (typed && !state.prompts.some((p) => p.title.toLowerCase() === typed.toLowerCase())) title.value = typed;
+  $('#prompts-section').scrollIntoView({ block: 'start' }); title.focus();
+}
+
+let editingPrompt = null;
+function renderPromptList() {
+  const list = $('#prompt-list'); list.innerHTML = '';
+  for (const p of state.prompts ?? []) {
+    const li = el(`<li><div class="prompt-text"><b></b><span class="muted"></span></div><button type="button" class="link" data-edit>Edit</button><button type="button" class="link danger" data-del>Delete</button></li>`);
+    li.querySelector('b').textContent = p.title; li.querySelector('span').textContent = p.body.replace(/\s+/g, ' ');
+    li.querySelector('[data-edit]').setAttribute('aria-label', `Edit ${p.title}`);
+    li.querySelector('[data-del]').setAttribute('aria-label', `Delete ${p.title}`);
+    li.querySelector('[data-edit]').onclick = () => {
+      editingPrompt = p.id; const f = $('#prompt-form').elements; f.title.value = p.title; f.body.value = p.body;
+      $('#prompt-save').textContent = 'Save changes'; $('#prompt-cancel').hidden = false; f.title.focus();
+    };
+    li.querySelector('[data-del]').onclick = async () => {
+      try {
+        await api(`/api/prompts/${p.id}`, undefined, 'DELETE');
+        state.prompts = state.prompts.filter((x) => x.id !== p.id); if (editingPrompt === p.id) resetPromptForm();
+        renderPromptList(); toast(`Deleted “${p.title}”.`); $('#prompt-form').elements.title.focus();
+      } catch (err) { toast(err.message); }
+    };
+    list.append(li);
+  }
+  list.hidden = !list.children.length;
+}
+function resetPromptForm() {
+  editingPrompt = null; $('#prompt-form').reset(); $('#prompt-save').textContent = 'Add prompt'; $('#prompt-cancel').hidden = true;
+}
+$('#prompt-cancel').onclick = resetPromptForm;
+$('#prompt-form').onsubmit = async (e) => {
+  e.preventDefault(); const f = e.target.elements;
+  try {
+    const body = { title: f.title.value, body: f.body.value };
+    const p = editingPrompt ? await api(`/api/prompts/${editingPrompt}`, body, 'PUT') : await api('/api/prompts', body);
+    state.prompts = [...state.prompts.filter((x) => x.id !== p.id), p].sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }));
+    toast(editingPrompt ? 'Prompt saved.' : `Saved. Type /${p.title.split(' ')[0].toLowerCase()} to use it.`);
+    resetPromptForm(); renderPromptList();
+  } catch (err) { toast(err.message); }
+};
+
 // --- Command menu (⌘K) -------------------------------------------------------------
 // One box for everything: actions, models and chats. Chats are searched by
 // title and content on the server, as the sidebar search does.
@@ -998,6 +1090,7 @@ const ICON = {
   credit: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>',
   share: '<path d="M12 3v13M7 8l5-5 5 5"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/>',
   out: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+  prompt: '<path d="M4 17l6-6-6-6M12 19h8"/>',
   theme: '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor"/>',
 };
 const pal = { items: [], active: 0, chats: null, timer: 0 };
@@ -1026,6 +1119,7 @@ function palCommands() {
     { group: 'Actions', icon: 'gear', label: 'Settings', run: () => $('#open-settings').click() },
     { group: 'Actions', icon: 'credit', label: 'Usage & plans', run: openUsage },
     { group: 'Actions', icon: 'out', label: 'Sign out', run: () => $('#logout').click() },
+    ...(state.prompts ?? []).map((p) => ({ group: 'Prompts', icon: 'prompt', label: p.title, run: () => insertPrompt(p) })),
     ...[['system', 'Match system theme'], ['light', 'Light theme'], ['dark', 'Dark theme']].map(([t, label]) =>
       ({ group: 'Appearance', icon: 'theme', label, hint: themeChoice() === t ? 'current' : '', run: () => chooseTheme(t) })),
     { group: 'Models', icon: 'model', label: 'Auto', hint: state.model === 'auto' ? 'current' : 'picks per message', run: () => choose('auto') },
@@ -1120,7 +1214,7 @@ async function boot() {
   if (state.model !== 'auto' && !modelById(state.model)?.allowed) state.model = 'auto';
   $('#auth').hidden = true; $('#app').hidden = false; orb();
   $('#demo-tag').hidden = models.every((m) => m.live || !m.enabled);
-  renderAccount(); renderPill(); await loadConversations();
+  renderAccount(); renderPill(); loadPrompts(); await loadConversations();
   const up = new URLSearchParams(location.search).get('upgraded');
   if (up) { toast(`Welcome to ${plans[up]?.name ?? up}. Your credits are topped up.`); history.replaceState(null, '', '/'); }
   if (localStorage.sbDraft && !input.value) { input.value = localStorage.sbDraft; autosize(); }

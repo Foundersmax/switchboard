@@ -93,9 +93,10 @@
       <form id="composer" class="composer">
         <div id="attachments" class="attachments"></div>
         <div class="route-hint" id="route-hint"></div>
+        <div id="slash" class="slash" role="listbox" aria-label="Saved prompts" hidden></div>
         <div class="composer-box">
           <label class="attach" title="Attach images, PDFs or text files"><input type="file" id="file" class="sr-only" aria-label="Attach files" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,text/*,.md,.csv,.tsv,.json,.yaml,.yml,.xml,.html,.css,.js,.ts,.tsx,.jsx,.py,.rb,.go,.rs,.java,.kt,.swift,.c,.cpp,.h,.cs,.php,.sql,.sh,.toml,.ini,.log" multiple><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m21 11-8.6 8.6a5 5 0 0 1-7-7l8.5-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l8-7.9"/></svg></label>
-          <textarea id="input" rows="1" aria-label="Message" placeholder="Message any model…  (Shift+Enter for a new line)"></textarea>
+          <textarea id="input" rows="1" aria-label="Message" aria-controls="slash" aria-autocomplete="list" placeholder="Message any model…  (/ for saved prompts)"></textarea>
           <button type="submit" class="send" id="send" aria-label="Send"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
         </div>
       </form>
@@ -131,6 +132,16 @@
       <textarea id="instructions" aria-label="Custom instructions" maxlength="4000" rows="7" placeholder="I'm a backend engineer. Prefer TypeScript examples. Keep answers short and skip the preamble."></textarea>
       <div class="settings-foot"><span id="instructions-count" class="muted">0 / 4000</span><button class="primary" type="submit">Save</button></div>
     </form>
+    <div class="settings section" id="prompts-section">
+      <h4>Saved prompts</h4>
+      <p class="muted">Type <kbd>/</kbd> in the message box to insert one.</p>
+      <ul id="prompt-list" class="prompt-list"></ul>
+      <form id="prompt-form" class="prompt-form">
+        <input name="title" maxlength="60" required aria-label="Prompt name" placeholder="Name, e.g. Code review" autocomplete="off">
+        <textarea name="body" rows="3" maxlength="4000" required aria-label="Prompt text" placeholder="Review this code for bugs, then suggest the smallest fix."></textarea>
+        <div class="settings-foot"><button type="button" class="link" id="prompt-cancel" hidden>Cancel</button><span></span><button class="primary" type="submit" id="prompt-save">Add prompt</button></div>
+      </form>
+    </div>
     <form id="password-form" class="settings section">
       <h4>Password</h4>
       <input type="password" name="current" placeholder="Current password" autocomplete="current-password" required>
