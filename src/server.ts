@@ -7,6 +7,7 @@ import { openDb, type DB } from './db.ts';
 import { loadCatalog, tierAllows } from './catalog.ts';
 import { buildRegistry, type Registry } from './providers/index.ts';
 import { createSession, endSession, getUser, login, setPlan, signup, userFromToken, type User, setInstructions, systemFor, changePassword, confirmDelete, deleteUser, createReset, useReset, createVerification, useVerification } from './auth.ts';
+import { listProjects, ownProject, saveProject, deleteProject, withProject } from './projects.ts';
 import { listPrompts, savePrompt, deletePrompt } from './prompts.ts';
 import { mailer, type Mailer } from './mail.ts';
 import { adminStats, isAdmin } from './admin.ts';
@@ -255,7 +256,7 @@ export function createApp(opts: AppOptions = {}) {
     'GET /api/me/export': (req, res) => {
       const u = authed(req);
       const account = db.prepare('SELECT email, plan, credits, period_start, instructions, created FROM users WHERE id = ?').get(u.id) as any;
-      const conversations = (db.prepare('SELECT id, title, created, updated FROM conversations WHERE user_id = ? ORDER BY id').all(u.id) as any[]).map((c) => ({
+      const conversations = (db.prepare('SELECT id, title, created, updated, (SELECT name FROM projects WHERE id = project_id) AS project FROM conversations WHERE user_id = ? ORDER BY id').all(u.id) as any[]).map((c) => ({
         ...c,
         shared: !!db.prepare('SELECT 1 FROM shares WHERE conversation_id = ?').get(c.id),
         messages: (db.prepare('SELECT role, content, images, files, model, route, input_tokens, output_tokens, credits, created, hidden FROM messages WHERE conversation_id = ? ORDER BY id').all(c.id) as any[])
@@ -263,7 +264,7 @@ export function createApp(opts: AppOptions = {}) {
       }));
       const usage = db.prepare('SELECT model, provider, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, credits, created FROM usage WHERE user_id = ? ORDER BY id').all(u.id);
       const prompts = listPrompts(db, u.id).map(({ title, body }) => ({ title, body }));
-      json(res, 200, { exported: new Date().toISOString(), account, conversations, prompts, usage },
+      json(res, 200, { exported: new Date().toISOString(), account, conversations, projects: listProjects(db, u.id).map(({ name, instructions }) => ({ name, instructions })), prompts, usage },
         { 'content-disposition': `attachment; filename="switchboard-export-${new Date().toISOString().slice(0, 10)}.json"`, 'cache-control': 'no-store' });
     },
     'DELETE /api/me': async (req, res) => {
@@ -280,6 +281,18 @@ export function createApp(opts: AppOptions = {}) {
     'PUT /api/me/instructions': async (req, res) => {
       const u = authed(req); const b = await parse(req);
       json(res, 200, { instructions: setInstructions(db, u.id, String(b.instructions ?? '')) });
+    },
+    'GET /api/projects': (req, res) => json(res, 200, { projects: listProjects(db, authed(req).id) }),
+    'POST /api/projects': async (req, res) => {
+      const u = authed(req); const b = await parse(req);
+      json(res, 201, saveProject(db, u.id, { name: b.name, instructions: b.instructions }));
+    },
+    'PUT /api/projects/:id': async (req, res, [id]) => {
+      const u = authed(req); const b = await parse(req);
+      json(res, 200, saveProject(db, u.id, { id: Number(id), name: b.name, instructions: b.instructions }));
+    },
+    'DELETE /api/projects/:id': (req, res, [id]) => {
+      deleteProject(db, authed(req).id, Number(id)); json(res, 200, { ok: true });
     },
     'GET /api/prompts': (req, res) => json(res, 200, { prompts: listPrompts(db, authed(req).id) }),
     'POST /api/prompts': async (req, res) => {
@@ -314,16 +327,18 @@ export function createApp(opts: AppOptions = {}) {
     'GET /api/conversations': (req, res) => {
       const u = authed(req);
       const q = (new URL(req.url ?? '/', 'http://x').searchParams.get('q') ?? '').trim().slice(0, 200);
-      if (!q) return json(res, 200, (db.prepare('SELECT id, title, updated, pinned FROM conversations WHERE user_id = ? ORDER BY pinned DESC, updated DESC LIMIT 200').all(u.id) as any[]).map((c) => ({ ...c, pinned: !!c.pinned })));
+      const project = Number(new URL(req.url ?? '/', 'http://x').searchParams.get('project')) || 0;
+      if (!q) return json(res, 200, (db.prepare(`SELECT id, title, updated, pinned, project_id FROM conversations WHERE user_id = ?1
+          AND (?2 = 0 OR project_id = ?2) ORDER BY pinned DESC, updated DESC LIMIT 200`).all(u.id, project) as any[]).map(({ project_id, ...c }) => ({ ...c, pinned: !!c.pinned, projectId: project_id ?? null })));
       // Title or any message, newest first; a snippet shows where the match is when the title doesn't.
       const like = `%${q.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
-      const rows = db.prepare(`SELECT c.id, c.title, c.updated, c.pinned,
+      const rows = db.prepare(`SELECT c.id, c.title, c.updated, c.pinned, c.project_id,
           (SELECT content FROM messages m WHERE m.conversation_id = c.id AND m.hidden = 0 AND m.content LIKE ?1 ESCAPE '\\' ORDER BY m.id LIMIT 1) AS hit
         FROM conversations c WHERE c.user_id = ?2 AND (c.title LIKE ?1 ESCAPE '\\' OR EXISTS
           (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.hidden = 0 AND m.content LIKE ?1 ESCAPE '\\'))
         ORDER BY c.updated DESC LIMIT 50`).all(like, u.id) as any[];
       const inTitle = (t: string) => t.toLowerCase().includes(q.toLowerCase());
-      json(res, 200, rows.map(({ hit, ...c }) => ({ ...c, pinned: !!c.pinned, snippet: hit && !inTitle(c.title) ? snippet(hit, q) : undefined })));
+      json(res, 200, rows.map(({ hit, project_id, ...c }) => ({ ...c, pinned: !!c.pinned, projectId: project_id ?? null, snippet: hit && !inTitle(c.title) ? snippet(hit, q) : undefined })));
     },
     'GET /api/conversations/:id': (req, res, [id]) => {
       const u = authed(req); const c = ownConversation(u, Number(id));
@@ -372,8 +387,12 @@ export function createApp(opts: AppOptions = {}) {
         db.prepare('UPDATE conversations SET title = ? WHERE id = ?').run(title, c.id);
       }
       if (b.pinned !== undefined) db.prepare('UPDATE conversations SET pinned = ? WHERE id = ?').run(b.pinned ? 1 : 0, c.id);
-      const row = db.prepare('SELECT id, title, updated, pinned FROM conversations WHERE id = ?').get(c.id) as any;
-      json(res, 200, { ...row, pinned: !!row.pinned });
+      if (b.projectId !== undefined) {
+        const pid = b.projectId === null ? null : ownProject(db, u.id, Number(b.projectId)).id;
+        db.prepare('UPDATE conversations SET project_id = ? WHERE id = ?').run(pid, c.id);
+      }
+      const { project_id, ...row } = db.prepare('SELECT id, title, updated, pinned, project_id FROM conversations WHERE id = ?').get(c.id) as any;
+      json(res, 200, { ...row, pinned: !!row.pinned, projectId: project_id ?? null });
     },
     // The chat as a Markdown file: title, then each turn under who said it.
     'GET /api/conversations/:id/markdown': (req, res, [id]) => {
@@ -397,7 +416,7 @@ export function createApp(opts: AppOptions = {}) {
       const now = Date.now();
       db.exec('BEGIN');
       try {
-        const copy = Number(db.prepare('INSERT INTO conversations (user_id, title, created, updated) VALUES (?, ?, ?, ?)').run(u.id, `${c.title} · branch`.slice(0, 120), now, now).lastInsertRowid);
+        const copy = Number(db.prepare('INSERT INTO conversations (user_id, title, created, updated, project_id) VALUES (?, ?, ?, ?, ?)').run(u.id, `${c.title} · branch`.slice(0, 120), now, now, c.project_id ?? null).lastInsertRowid);
         db.prepare(`INSERT INTO messages (conversation_id, role, content, images, files, model, route, input_tokens, output_tokens, credits, created)
           SELECT ?, role, content, images, files, model, route, input_tokens, output_tokens, credits, created FROM messages
           WHERE conversation_id = ? AND id <= ? AND hidden = 0 ORDER BY id`).run(copy, c.id, upto);
@@ -452,8 +471,11 @@ export function createApp(opts: AppOptions = {}) {
       } else {
         if (!text && !images && !files) throw new HttpError(400, 'Say something first.');
         if (convId) ownConversation(u, convId);
-        else convId = Number(db.prepare('INSERT INTO conversations (user_id, title, created, updated) VALUES (?, ?, ?, ?)')
-          .run(u.id, (text || files?.[0]?.name || 'Image').slice(0, 60), now, now).lastInsertRowid);
+        else {
+          const pid = b.projectId ? ownProject(db, u.id, Number(b.projectId)).id : null;
+          convId = Number(db.prepare('INSERT INTO conversations (user_id, title, created, updated, project_id) VALUES (?, ?, ?, ?, ?)')
+            .run(u.id, (text || files?.[0]?.name || 'Image').slice(0, 60), now, now, pid).lastInsertRowid);
+        }
         messages = [...history(convId), { role: 'user' as const, content: text, images, files }];
       }
       const ac = new AbortController();
@@ -463,7 +485,8 @@ export function createApp(opts: AppOptions = {}) {
 
       let routeInfo: GatewayEvent | undefined;
       let finished = false;
-      for await (const ev of run(ctx, { user: u, model: String(b.model ?? 'auto'), priority: b.priority as Priority, messages, system: systemFor(SYSTEM, u), signal: ac.signal })) {
+      const project = db.prepare('SELECT p.name, p.instructions FROM projects p JOIN conversations c ON c.project_id = p.id WHERE c.id = ?').get(convId) as any;
+      for await (const ev of run(ctx, { user: u, model: String(b.model ?? 'auto'), priority: b.priority as Priority, messages, system: withProject(systemFor(SYSTEM, u), project), signal: ac.signal })) {
         if (ev.type === 'route') routeInfo = ev;
         if (ev.type === 'done') {
           // Save only once it succeeds, so a failed turn leaves the thread as it was.

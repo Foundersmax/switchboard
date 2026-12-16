@@ -61,6 +61,11 @@ export function openDb(path: string): DB {
     id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     title TEXT NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL)`);
   db.exec('CREATE INDEX IF NOT EXISTS prompts_user ON prompts(user_id)');
+  db.exec(`CREATE TABLE IF NOT EXISTS projects (
+    id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL, instructions TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL)`);
+  if (!ccols.includes('project_id')) db.exec('ALTER TABLE conversations ADD COLUMN project_id INTEGER');
+  db.exec('CREATE INDEX IF NOT EXISTS conversations_project ON conversations(project_id)');
   // Version 1: session tokens are stored as SHA-256 hashes. Hash any older plain ones so nobody is signed out.
   if ((db.prepare('PRAGMA user_version').get() as any).user_version < 1) {
     const rows = db.prepare('SELECT token FROM sessions').all() as any[];

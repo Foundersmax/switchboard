@@ -1,0 +1,94 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp } from '../src/server.ts';
+import { openDb } from '../src/db.ts';
+import { registryFrom } from '../src/providers/index.ts';
+import { demoProvider } from '../src/providers/demo.ts';
+import type { Provider } from '../src/types.ts';
+
+test('projects group chats and add their instructions to every chat inside them', async () => {
+  const systems: (string | undefined)[] = [];
+  const spy = (id: string): Provider => { const demo = demoProvider(id); return { id, stream(req) { systems.push(req.system); return demo.stream(req); } }; };
+  const server = createApp({ db: openDb(':memory:'), registry: registryFrom(['anthropic'].map(spy)), env: { TRUST_PROXY: '1' } as any }).listen(0);
+  const base = `http://127.0.0.1:${(server.address() as any).port}`;
+  let n = 0;
+  const client = () => {
+    let cookie = ''; const ip = `10.7.0.${++n}`;
+    return async (path: string, body?: unknown, method = body ? 'POST' : 'GET') => {
+      const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json', cookie, 'x-forwarded-for': ip }, body: body && JSON.stringify(body) });
+      cookie = r.headers.get('set-cookie')?.split(';')[0] ?? cookie; return r;
+    };
+  };
+  const events = async (r: Response) => (await r.text()).split('\n\n').filter(Boolean).map((l) => JSON.parse(l.slice(6)));
+  try {
+    const me = client(), other = client();
+    await me('/api/auth/signup', { email: 'pj@example.com', password: 'password123' });
+    await other('/api/auth/signup', { email: 'pj2@example.com', password: 'password123' });
+
+    const trip = await (await me('/api/projects', { name: ' Lisbon trip ', instructions: 'Budget is 800 euros. Vegetarian.' })).json();
+    assert.deepEqual([trip.name, trip.chats], ['Lisbon trip', 0]);
+    assert.equal((await me('/api/projects', { name: 'lisbon TRIP' })).status, 400);
+    assert.equal((await me('/api/projects', { name: '' })).status, 400);
+
+    // A new chat started in the project carries its instructions; one outside doesn't.
+    const inside = (await events(await me('/api/chat', { model: 'claude-haiku-5-5', message: 'Where to eat?', projectId: trip.id })))[0].id;
+    assert.match(systems.at(-1)!, /<project_instructions>\nBudget is 800 euros\. Vegetarian\.\n<\/project_instructions>/);
+    const outside = (await events(await me('/api/chat', { model: 'claude-haiku-5-5', message: 'Unrelated' })))[0].id;
+    assert.ok(!systems.at(-1)!.includes('<project_instructions>'));
+    await events(await me('/api/chat', { conversationId: inside, model: 'claude-haiku-5-5', message: 'And dessert?' }));
+    assert.ok(systems.at(-1)!.includes('Vegetarian'));
+
+    // Chats list says which project each is in; moving a chat in and out works.
+    const list = async () => Object.fromEntries((await (await me('/api/conversations')).json()).map((c: any) => [c.id, c.projectId]));
+    assert.deepEqual(await list(), { [inside]: trip.id, [outside]: null });
+    await me(`/api/conversations/${outside}`, { projectId: trip.id }, 'PATCH');
+    assert.equal((await (await me('/api/projects')).json()).projects[0].chats, 2);
+    await me(`/api/conversations/${outside}`, { projectId: null }, 'PATCH');
+    assert.equal((await list())[outside], null);
+
+    // Branches stay in the project.
+    const conv = await (await me(`/api/conversations/${inside}`)).json();
+    const answerId = conv.messages.find((m: any) => m.role === 'assistant').id;
+    const branch = await (await me(`/api/conversations/${inside}/branch`, { messageId: answerId })).json();
+    assert.equal((await list())[branch.id], trip.id);
+
+    // Edited instructions apply from the next message.
+    await me(`/api/projects/${trip.id}`, { name: 'Lisbon trip', instructions: 'Budget is 600 euros.' }, 'PUT');
+    await events(await me('/api/chat', { conversationId: inside, model: 'claude-haiku-5-5', message: 'Hotels?' }));
+    assert.ok(systems.at(-1)!.includes('600 euros') && !systems.at(-1)!.includes('800'));
+
+    // Nobody else can see, use or change it.
+    assert.deepEqual((await (await other('/api/projects')).json()).projects, []);
+    assert.equal((await other('/api/chat', { model: 'claude-haiku-5-5', message: 'x', projectId: trip.id })).status, 400);
+    assert.equal((await other(`/api/projects/${trip.id}`, { name: 'Mine' }, 'PUT')).status, 400);
+    await other(`/api/projects/${trip.id}`, undefined, 'DELETE');
+    assert.equal((await (await me('/api/projects')).json()).projects.length, 1);
+
+    const exported = await (await me('/api/me/export')).json();
+    assert.deepEqual(exported.projects, [{ name: 'Lisbon trip', instructions: 'Budget is 600 euros.' }]);
+    assert.equal(exported.conversations.find((c: any) => c.id === inside).project, 'Lisbon trip');
+
+    // Deleting a project keeps its chats.
+    await me(`/api/projects/${trip.id}`, undefined, 'DELETE');
+    assert.deepEqual((await (await me('/api/projects')).json()).projects, []);
+    assert.equal((await list())[inside], null);
+  } finally { server.close(); }
+});
+
+test('the chat list can be narrowed to one project', async () => {
+  const server = createApp({ db: openDb(':memory:'), env: { DEMO_MODE: '1' } as any }).listen(0);
+  const base = `http://127.0.0.1:${(server.address() as any).port}`;
+  let cookie = '';
+  const call = async (path: string, body?: unknown, method = body ? 'POST' : 'GET') => {
+    const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json', cookie }, body: body && JSON.stringify(body) });
+    cookie = r.headers.get('set-cookie')?.split(';')[0] ?? cookie; return r;
+  };
+  try {
+    await call('/api/auth/signup', { email: 'pl@example.com', password: 'password123' });
+    const p = await (await call('/api/projects', { name: 'Thesis' })).json();
+    await (await call('/api/chat', { model: 'claude-haiku-5-5', message: 'Outline chapter 1', projectId: p.id })).text();
+    await (await call('/api/chat', { model: 'claude-haiku-5-5', message: 'Something else' })).text();
+    assert.deepEqual((await (await call(`/api/conversations?project=${p.id}`)).json()).map((c: any) => c.title), ['Outline chapter 1']);
+    assert.equal((await (await call('/api/conversations')).json()).length, 2);
+  } finally { server.close(); }
+});

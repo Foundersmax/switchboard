@@ -289,6 +289,7 @@ function chatMenu(row, c) {
   const pop = el('<div class="menu-pop down"></div>');
   const item = (label, fn, danger) => { const b = el(`<button class="${danger ? 'danger' : ''}"></button>`); b.textContent = label; b.onclick = (e) => { e.stopPropagation(); pop.remove(); fn(); }; pop.append(b); };
   item('Rename', () => renameChat(row, c));
+  item('Move to project…', () => openMove(c));
   item(c.pinned ? 'Unpin' : 'Pin to top', async () => { await api(`/api/conversations/${c.id}`, { pinned: !c.pinned }, 'PATCH'); loadConversations(); });
   item('Export as Markdown', () => { const a = Object.assign(document.createElement('a'), { href: `/api/conversations/${c.id}/markdown`, download: '' }); a.click(); });
   item('Delete', async () => {
@@ -331,16 +332,20 @@ function highlight(text, q) {
 async function loadConversations() {
   syncShareButton();
   const q = $('#search').value.trim();
-  const list = await api('/api/conversations' + (q ? `?q=${encodeURIComponent(q)}` : ''));
+  const [all] = await Promise.all([api('/api/conversations' + (q ? `?q=${encodeURIComponent(q)}` : state.project ? `?project=${state.project}` : '')), loadProjects()]);
   if (q !== $('#search').value.trim()) return; // a newer search is on its way
-  state.conversations = list;
+  const project = currentProject();
+  // In a project: just its chats. Otherwise: projects, then chats outside them (pinned ones always show).
+  const list = q ? all : project ? all.filter((c) => c.projectId === project.id) : all.filter((c) => !c.projectId || c.pinned);
+  state.conversations = all;
   const nav = $('#conversations'); nav.innerHTML = '';
+  if (!q) renderProjectsNav(nav, project, list);
   const pinned = q ? [] : list.filter((c) => c.pinned);
   if (q) nav.append(el(`<div class="label">${list.length ? `${fmt(list.length)} ${list.length === 1 ? 'match' : 'matches'}` : 'No chats match'}</div>`));
   else if (pinned.length) nav.append(el('<div class="label">Pinned</div>'));
-  for (const c of state.conversations) {
+  for (const c of list) {
     if (!q && pinned.length && c === list.find((x) => !x.pinned)) nav.append(el('<div class="label">Recent</div>'));
-    else if (!q && !pinned.length && c === list[0]) nav.append(el('<div class="label">Recent</div>'));
+    else if (!q && !pinned.length && c === list[0]) nav.append(el(`<div class="label">${project ? 'Chats' : 'Recent'}</div>`));
     const row = el(`<div class="conv ${c.id === state.conversationId ? 'on' : ''}"><button class="conv-text"${c.id === state.conversationId ? ' aria-current="page"' : ''}><span>${c.pinned && q ? '📌 ' : ''}${highlight(c.title, q)}</span>${c.snippet ? `<small>${highlight(c.snippet, q)}</small>` : ''}</button><button class="more" title="More" aria-label="Options for ${esc(c.title)}" aria-haspopup="menu">⋯</button></div>`);
     row.onclick = () => openConversation(c.id);
     row.querySelector('.more').onclick = (e) => { e.stopPropagation(); chatMenu(row, c); };
@@ -350,7 +355,7 @@ async function loadConversations() {
 
 function newChat() {
   stopStreaming();
-  state.conversationId = null;
+  state.conversationId = null; renderEmptyTitle();
   $('#messages').innerHTML = ''; $('#empty').hidden = false; orb();
   setView('chat'); loadConversations(); $('#input').focus();
   $('#app').classList.remove('nav-open');
@@ -359,7 +364,7 @@ function newChat() {
 async function openConversation(id) {
   stopStreaming();
   const c = await api(`/api/conversations/${id}`);
-  state.conversationId = id; setView('chat');
+  state.conversationId = id; setView('chat'); setProject(c.project_id ?? null);
   $('#messages').innerHTML = ''; $('#empty').hidden = true;
   for (const m of c.messages) {
     if (m.role === 'user') addUser(m.content, m.images ? [`${m.images} image${m.images > 1 ? 's' : ''}`] : [], m.id, m.files);
@@ -642,7 +647,7 @@ async function send(text, retry, edit, again) {
   try {
     const payload = again ? again.payload : retry
       ? { conversationId: state.conversationId, model: retry.model, priority: state.priority, retry: true }
-      : { conversationId: state.conversationId, model: state.model, priority: state.priority, message: text, images, files, editFrom: edit ? Number(edit.dataset.id) : undefined };
+      : { conversationId: state.conversationId, model: state.model, priority: state.priority, message: text, images, files, editFrom: edit ? Number(edit.dataset.id) : undefined, projectId: state.conversationId ? undefined : state.project ?? undefined };
     ai.payload = payload;
     await stream('/api/chat', payload, (ev) => {
       if (ev.type === 'conversation') { if (!state.conversationId) { state.conversationId = ev.id; loadConversations(); } }
@@ -986,6 +991,107 @@ $('#settings-form').onsubmit = async (e) => {
   } catch (err) { toast(err.message); }
 };
 
+// --- Projects --------------------------------------------------------------------
+// A project groups chats; its instructions go to every chat inside it.
+state.projects = [];
+state.project = Number(localStorage.sbProject) || null;
+const currentProject = () => state.projects.find((p) => p.id === state.project) ?? null;
+async function loadProjects() {
+  try { state.projects = (await api('/api/projects')).projects; } catch { return; }
+  if (state.project && !currentProject()) setProject(null);
+}
+function setProject(id) {
+  state.project = id || null;
+  if (state.project) localStorage.sbProject = state.project; else localStorage.removeItem('sbProject');
+  renderEmptyTitle();
+}
+function renderEmptyTitle() {
+  const p = currentProject(); const sub = $('#empty-sub');
+  $('#empty-title').textContent = p ? p.name : 'What do you want to work on?';
+  sub.hidden = !p;
+  if (p) sub.textContent = p.instructions ? `New chats here follow this project's instructions: “${p.instructions.replace(/\s+/g, ' ').slice(0, 120)}${p.instructions.length > 120 ? '…' : ''}”` : 'Chats you start here stay together. Add instructions to shape every answer in this project.';
+}
+function enterProject(id) { setProject(id); newChat(); }
+function leaveProject() { setProject(null); newChat(); }
+
+function renderProjectsNav(nav, project, list) {
+  if (project) {
+    const back = el('<button class="proj-back"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="width:14px;height:14px"><path d="M15 18l-6-6 6-6"/></svg>All chats</button>');
+    back.onclick = leaveProject; nav.append(back);
+    const head = el('<div class="proj-head"><b></b><button class="link" data-edit>Edit</button></div>');
+    head.querySelector('b').textContent = project.name;
+    head.querySelector('[data-edit]').setAttribute('aria-label', `Edit project ${project.name}`);
+    head.querySelector('[data-edit]').onclick = () => openProjectDialog(project);
+    nav.append(head);
+    if (!list.length) nav.append(el('<p class="side-empty">No chats yet. Anything you start here is kept in this project.</p>'));
+    return;
+  }
+  const label = el('<div class="label with-add">Projects<button class="add" aria-label="New project" title="New project">+</button></div>');
+  label.querySelector('.add').onclick = () => openProjectDialog();
+  nav.append(label);
+  if (!state.projects.length) nav.append(el('<p class="side-empty">Group related chats and give them shared instructions.</p>'));
+  for (const p of state.projects) {
+    const row = el(`<div class="conv project"><button class="conv-text" style="display:flex;align-items:center"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICON.folder}</svg><span></span></button><span class="count" aria-label="${plural(p.chats, 'chat')}">${p.chats || ''}</span></div>`);
+    row.querySelector('span').textContent = p.name;
+    row.onclick = () => enterProject(p.id);
+    nav.append(row);
+  }
+}
+
+let editingProject = null;
+function openProjectDialog(p = null) {
+  editingProject = p; const f = $('#project-form').elements;
+  f.name.value = p?.name ?? ''; f.instructions.value = p?.instructions ?? '';
+  $('#project-heading').textContent = p ? 'Edit project' : 'New project';
+  $('#project-save').textContent = p ? 'Save' : 'Create project';
+  $('#project-delete').hidden = !p;
+  $('#project-dialog').showModal(); f.name.focus();
+}
+$('#project-form').onsubmit = async (e) => {
+  e.preventDefault(); const f = e.target.elements;
+  const body = { name: f.name.value, instructions: f.instructions.value };
+  try {
+    const p = editingProject ? await api(`/api/projects/${editingProject.id}`, body, 'PUT') : await api('/api/projects', body);
+    $('#project-dialog').close();
+    if (editingProject) { toast('Project saved.'); await loadConversations(); renderEmptyTitle(); }
+    else { await loadProjects(); enterProject(p.id); toast(`Created “${p.name}”. New chats here follow its instructions.`); }
+  } catch (err) { toast(err.message); }
+};
+$('#project-delete').onclick = async () => {
+  const p = editingProject;
+  if (!confirm(`Delete the project “${p.name}”? Its ${plural(p.chats, 'chat')} ${p.chats === 1 ? 'is' : 'are'} kept and move to your main list.`)) return;
+  try {
+    await api(`/api/projects/${p.id}`, undefined, 'DELETE');
+    $('#project-dialog').close(); if (state.project === p.id) setProject(null);
+    await loadConversations(); toast(`Deleted “${p.name}”.`);
+  } catch (err) { toast(err.message); }
+};
+
+function openMove(c) {
+  const list = $('#move-list'); list.innerHTML = '';
+  const opt = (label, projectId, icon) => {
+    const b = el(`<button aria-current="${(c.projectId ?? null) === projectId}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICON[icon]}</svg><span></span></button>`);
+    b.querySelector('span').textContent = label;
+    b.onclick = async () => {
+      $('#move-dialog').close();
+      if (projectId === 'new') return openProjectDialog();
+      if ((c.projectId ?? null) === projectId) return;
+      try {
+        await api(`/api/conversations/${c.id}`, { projectId }, 'PATCH');
+        const name = state.projects.find((p) => p.id === projectId)?.name;
+        toast(name ? `Moved to “${name}”.` : 'Moved out of the project.');
+        if (state.conversationId === c.id) setProject(projectId);
+        loadConversations();
+      } catch (err) { toast(err.message); }
+    };
+    list.append(b);
+  };
+  for (const p of state.projects) opt(p.name, p.id, 'folder');
+  opt('No project', null, 'chat');
+  opt('New project…', 'new', 'new');
+  $('#move-dialog').showModal(); list.querySelector('[aria-current=true]')?.focus() ?? list.querySelector('button').focus();
+}
+
 // --- Saved prompts ---------------------------------------------------------------
 // Typed "/" at the start of the message box lists them; Enter or Tab inserts one.
 async function loadPrompts() {
@@ -1090,6 +1196,7 @@ const ICON = {
   credit: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>',
   share: '<path d="M12 3v13M7 8l5-5 5 5"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/>',
   out: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
   prompt: '<path d="M4 17l6-6-6-6M12 19h8"/>',
   theme: '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor"/>',
 };
@@ -1111,6 +1218,7 @@ function palScore(text, q) {
 function palCommands() {
   const cmds = [
     { group: 'Actions', icon: 'new', label: 'New chat', hint: '⌘J', run: newChat },
+    { group: 'Actions', icon: 'folder', label: 'New project', run: () => openProjectDialog() },
     { group: 'Actions', icon: 'compare', label: 'Compare models', run: () => $('#open-compare').click() },
     { group: 'Actions', icon: 'model', label: 'Choose a model…', run: openPicker },
   ];
@@ -1119,6 +1227,7 @@ function palCommands() {
     { group: 'Actions', icon: 'gear', label: 'Settings', run: () => $('#open-settings').click() },
     { group: 'Actions', icon: 'credit', label: 'Usage & plans', run: openUsage },
     { group: 'Actions', icon: 'out', label: 'Sign out', run: () => $('#logout').click() },
+    ...(state.projects ?? []).map((p) => ({ group: 'Projects', icon: 'folder', label: p.name, hint: plural(p.chats, 'chat'), run: () => enterProject(p.id) })),
     ...(state.prompts ?? []).map((p) => ({ group: 'Prompts', icon: 'prompt', label: p.title, run: () => insertPrompt(p) })),
     ...[['system', 'Match system theme'], ['light', 'Light theme'], ['dark', 'Dark theme']].map(([t, label]) =>
       ({ group: 'Appearance', icon: 'theme', label, hint: themeChoice() === t ? 'current' : '', run: () => chooseTheme(t) })),

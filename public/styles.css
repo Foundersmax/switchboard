@@ -45,10 +45,10 @@ kbd { font: 11px var(--mono); color: var(--muted); border: 1px solid var(--line-
 .ico { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Inputs share one look. */
-.auth input, .search, .modal-head input, .settings textarea, .settings input[type=password], .prompt-form input, .share-link input, .conv .rename {
+.auth input, .search, .modal-head input, .settings textarea, .settings input[type=password], .settings input:not([type]), .share-link input, .conv .rename {
   background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--r); padding: 10px 12px; outline: none; transition: border-color .15s;
 }
-.auth input:focus, .search:focus, .modal-head input:focus, .settings textarea:focus, .settings input[type=password]:focus, .prompt-form input:focus, .share-link input:focus { border-color: var(--accent-line); }
+.auth input:focus, .search:focus, .modal-head input:focus, .settings textarea:focus, .settings input[type=password]:focus, .settings input:not([type]):focus, .share-link input:focus { border-color: var(--accent-line); }
 
 /* Buttons */
 .primary { background: var(--accent); color: var(--accent-ink); font-weight: 550; border-radius: var(--r); padding: 11px 16px; text-decoration: none; transition: opacity .15s, transform .1s; }
@@ -458,3 +458,23 @@ td.n, th.n { text-align: right; }
 #prompts-section { grid-template-columns: minmax(0, 1fr); }
 .prompt-text b { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .prompt-list li .link { flex: none; }
+
+/* Projects */
+.conv.project .ico { width: 15px; height: 15px; flex: none; margin-right: 8px; color: var(--muted); }
+.conv.project .count { flex: none; font-size: 11.5px; color: var(--muted); padding: 0 6px; font-variant-numeric: tabular-nums; }
+.conversations .label.with-add { display: flex; align-items: center; justify-content: space-between; padding-right: 4px; }
+.label .add { color: var(--muted); font-size: 16px; line-height: 1; padding: 2px 6px; border-radius: 6px; }
+.label .add:hover { color: var(--text); background: var(--hover); }
+.proj-back { display: flex; align-items: center; gap: 6px; padding: 8px 10px 2px; font-size: 12.5px; color: var(--muted); }
+.proj-back:hover { color: var(--text); }
+.proj-head { display: flex; align-items: center; gap: 8px; padding: 6px 4px 6px 10px; }
+.proj-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
+.proj-head b::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--signal); margin-right: 8px; vertical-align: 2px; }
+.side-empty { font-size: 12.5px; color: var(--muted); padding: 6px 10px; margin: 0; line-height: 1.5; }
+.empty-sub { margin: -6px 0 18px; color: var(--muted); font-size: 14px; text-align: center; max-width: 520px; }
+.move-list { display: grid; gap: 2px; padding: 6px 12px 16px; }
+.move-list button { display: flex; align-items: center; gap: 10px; text-align: left; padding: 9px 10px; border-radius: var(--r-sm); font-size: 14px; color: var(--text-2); }
+.move-list button:hover, .move-list button:focus-visible { background: var(--hover); color: var(--text); }
+.move-list button[aria-current="true"] { color: var(--text); font-weight: 550; }
+.move-list button[aria-current="true"]::after { content: "✓"; margin-left: auto; color: var(--signal); }
+.move-list .ico { width: 15px; height: 15px; color: var(--muted); }
