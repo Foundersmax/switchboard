@@ -945,7 +945,23 @@ $('#search').onkeydown = (e) => { if (e.key === 'Escape' && e.target.value) { e.
 
 const countInstructions = () => { $('#instructions-count').textContent = `${fmt($('#instructions').value.length)} / 4,000`; };
 $('#instructions').oninput = countInstructions;
+// Appearance: System, Light or Dark, saved on this device (theme.js applies it before the page draws).
+function renderThemePick() {
+  for (const b of document.querySelectorAll('[data-theme-choice]')) b.setAttribute('aria-checked', b.dataset.themeChoice === themeChoice());
+}
+function chooseTheme(choice) {
+  setTheme(choice); renderThemePick();
+  toast(choice === 'system' ? 'Following your system theme.' : `${choice[0].toUpperCase()}${choice.slice(1)} theme on.`);
+}
+for (const b of document.querySelectorAll('[data-theme-choice]')) b.onclick = () => chooseTheme(b.dataset.themeChoice);
+$('.theme-pick').addEventListener('keydown', (e) => { // arrow keys move through a radio group
+  const all = [...document.querySelectorAll('[data-theme-choice]')]; const i = all.indexOf(document.activeElement);
+  const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+  if (i < 0 || !step) return;
+  e.preventDefault(); const next = all[(i + step + all.length) % all.length]; next.focus(); chooseTheme(next.dataset.themeChoice);
+});
 $('#open-settings').onclick = () => {
+  renderThemePick();
   $('#instructions').value = state.me.instructions ?? ''; countInstructions();
   $('#settings').showModal(); $('#instructions').focus();
 };
@@ -982,6 +998,7 @@ const ICON = {
   credit: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>',
   share: '<path d="M12 3v13M7 8l5-5 5 5"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/>',
   out: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+  theme: '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor"/>',
 };
 const pal = { items: [], active: 0, chats: null, timer: 0 };
 
@@ -1009,6 +1026,8 @@ function palCommands() {
     { group: 'Actions', icon: 'gear', label: 'Settings', run: () => $('#open-settings').click() },
     { group: 'Actions', icon: 'credit', label: 'Usage & plans', run: openUsage },
     { group: 'Actions', icon: 'out', label: 'Sign out', run: () => $('#logout').click() },
+    ...[['system', 'Match system theme'], ['light', 'Light theme'], ['dark', 'Dark theme']].map(([t, label]) =>
+      ({ group: 'Appearance', icon: 'theme', label, hint: themeChoice() === t ? 'current' : '', run: () => chooseTheme(t) })),
     { group: 'Models', icon: 'model', label: 'Auto', hint: state.model === 'auto' ? 'current' : 'picks per message', run: () => choose('auto') },
   );
   for (const m of state.models.filter((x) => x.enabled)) {
