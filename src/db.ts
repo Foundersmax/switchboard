@@ -57,6 +57,10 @@ export function openDb(path: string): DB {
   db.exec(`CREATE TABLE IF NOT EXISTS email_verifications (
     token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL)`);
   if (!ucols2.includes('instructions')) db.exec("ALTER TABLE users ADD COLUMN instructions TEXT NOT NULL DEFAULT ''");
+  db.exec(`CREATE TABLE IF NOT EXISTS prompts (
+    id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title TEXT NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL)`);
+  db.exec('CREATE INDEX IF NOT EXISTS prompts_user ON prompts(user_id)');
   // Version 1: session tokens are stored as SHA-256 hashes. Hash any older plain ones so nobody is signed out.
   if ((db.prepare('PRAGMA user_version').get() as any).user_version < 1) {
     const rows = db.prepare('SELECT token FROM sessions').all() as any[];
